@@ -194,7 +194,6 @@ defmodule ExpimWeb.Components do
             value={@day}
             aria-label="День на графике"
             aria-describedby="day"
-            phx-throttle="20"
           />
         </form>
         <div id="day" class="readout" aria-live="polite">
@@ -275,7 +274,14 @@ defmodule ExpimWeb.Components do
             <td data-label="С 23 по 31 декабря">{scenario.dec_rate} шт./день</td>
             <td data-label="С 1 по 6 января">{scenario.jan_rate} шт./день</td>
             <td data-label="Спрос">{Format.int(scenario.demand)} шт.</td>
-            <td data-label={@row_header}>{scenario_cell(scenario, @product, @status)}</td>
+            <td data-label={@row_header}>
+              <span :if={scenario.deficit > 0} class="warn">
+                {scenario_cell(scenario, @product, @status)}
+              </span>
+              <span :if={scenario.deficit == 0}>
+                {scenario_cell(scenario, @product, @status)}
+              </span>
+            </td>
             <td data-label="Доход под риском">{Format.int(scenario.risk)} ₽</td>
           </tr>
         </tbody>

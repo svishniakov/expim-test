@@ -512,4 +512,55 @@ defmodule Expim.AnalystValidatorTest do
 
     assert {:error, _} = Validator.validate(substituted, payload)
   end
+
+  test "forecast boundary dates are accepted in basis for every product" do
+    {payload, response} =
+      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
+
+    texts = [
+      {"white_musk",
+       "На складе 120 шт. Период с 23 декабря по 6 января, с 1 января по 6 января, до 31.12 и до 06.01, с 01.01, не хватит 510 шт., первая нехватка 25.12."},
+      {"black_vanilla",
+       "На складе 420 шт. Период с 23 декабря по 6 января, с 1 января, с 01.01, до 31.12, до 06.01: спрос 300 шт., останется 120 шт."},
+      {"bergamot",
+       "На складе 360 шт. Период с 23 декабря по 6 января, с 1 января, с 01.01, до 31.12, до 06.01: спрос 225 шт., останется 135 шт."}
+    ]
+
+    for {product_id, text} <- texts do
+      mutated = update_product(response, product_id, &Map.put(&1, "basis", text))
+
+      assert {:ok, _} = Validator.validate(mutated, payload),
+             "expected acceptance for #{product_id}: #{text}"
+    end
+  end
+
+  test "forecast boundary dates remain restricted in deficit comment and action" do
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    for {field, text} <- [
+          {"summary_comment", "Уже 27.12 не хватит 410 шт. Спрос с 1 января упадёт."},
+          {"action", "Получить 410 шт. до 27.12, с 1 января ускорить поставку."}
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
+      field_atom = if field == "summary_comment", do: :summary_comment, else: :action
+
+      assert {:error, :bad_fact} = Validator.validate(mutated, payload)
+
+      assert {:error,
+              %{
+                stage: :validation,
+                code: :bad_date,
+                field: ^field_atom,
+                product_id: "white_musk"
+              }} = Validator.validate_detailed(mutated, payload)
+    end
+
+    basis =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "basis", "Спрос с 1 января упадёт, с 27.12 не хватит 410 шт.")
+      end)
+
+    assert {:ok, _} = Validator.validate(basis, payload)
+  end
 end

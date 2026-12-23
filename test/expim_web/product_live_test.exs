@@ -48,6 +48,7 @@ defmodule ExpimWeb.ProductLiveTest do
     assert html =~ "30 шт./день"
     assert html =~ "630 шт."
     assert html =~ "510 шт. до начала продаж 25.12"
+    assert html =~ ~s(<span class="warn">)
     assert html =~ "178 500 ₽"
     assert html =~ "Столько можно недополучить, если прогноз сбудется. Убыток ещё не возник."
     assert html =~ "На утро 25.12 после двух дней по 50 шт. останется 20 шт. из нужных 50."
@@ -194,6 +195,13 @@ defmodule ExpimWeb.ProductLiveTest do
     assert html =~ "<b>22.12</b>"
     assert html =~ "<b>24.11</b>"
     assert html =~ ~s(value="27")
+
+    _ = view |> form("#day-form", %{"day" => "3"}) |> render_change()
+    _ = view |> form("#day-form", %{"day" => "17"}) |> render_change()
+    html = view |> form("#day-form", %{"day" => "0"}) |> render_change()
+    assert html =~ "<b>25.11</b>"
+    assert html =~ ~s(value="0")
+    refute html =~ "<b>22.12</b>"
   end
 
   test "settings return preserves day, entered quantity and receipt result", %{conn: conn} do
@@ -471,5 +479,31 @@ defmodule ExpimWeb.ProductLiveTest do
     assert summary_html =~ "1 000 шт."
     refute summary_html =~ "510 из заказанных 600"
     refute summary_html =~ "380"
+  end
+
+  test "reset in another tab clears stale receipt confirmation while settings return keeps it", %{
+    conn: _conn
+  } do
+    prepare_baseline!()
+    token = Ecto.UUID.generate()
+    {:ok, product, html} = live(authed_conn(build_conn(), token), "/products/white_musk")
+    key = operation_key(html)
+
+    html = render_submit(product, "receipt_submit", %{"qty" => "600", "operation_key" => key})
+    assert html =~ "На склад принято 600 шт."
+
+    # settings roundtrip with the receipt still present preserves the result
+    view_settings = product |> element("#settings") |> render_click()
+    assert view_settings =~ "Настройки ИИ-аналитика"
+    html = product |> element("#back") |> render_click()
+    assert html =~ "На склад принято 600 шт."
+
+    {:ok, summary, _} = live(authed_conn(build_conn(), token), "/summary")
+    summary |> element("#restore") |> render_click()
+    summary |> element("#confirm-reset") |> render_click()
+
+    html = wait_render(product, "120 шт. · 3 дня")
+    refute html =~ "На склад принято 600 шт."
+    assert html =~ "120 шт. · 3 дня"
   end
 end
