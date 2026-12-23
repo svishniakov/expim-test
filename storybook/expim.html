@@ -332,7 +332,7 @@ const messages = {
   unavailable:'ИИ-аналитик недоступен. Расчёты доступны без рекомендаций.',
   invalid:'Не удалось подтвердить рекомендации по данным. Показываем только расчёты.'
 }
-const disclosure = 'DeepSeek Flash автоматически получает только сводные демоданные. Каждый запрос может быть платным.'
+const disclosure = 'ИИ-аналитик автоматически получает только сводные демоданные. Каждый запрос может быть платным.'
 const journal = []
 let mode = Object.hasOwn(messages,state) ? state : 'ready'
 let selected = -1
@@ -403,7 +403,7 @@ function attention(p) {
   return `<button class="panel attention" data-item="${items.indexOf(p)}">
     <span class="attention-name">${bottle(p)}${p.name}</span>
     <span class="amount"><span class="muted">Маржинальный доход под риском</span><strong>${num(forecast(p).risk)} ₽</strong></span>
-    <span class="comment"><b>Комментарий ИИ</b><span aria-live="polite">${comment(p)}</span></span>
+    <span class="comment"><b>Комментарий ИИ-аналитика</b><span aria-live="polite">${comment(p)}</span></span>
     ${icon('arrow')}
   </button>`
 }
@@ -435,7 +435,7 @@ function decision(p) {
   const recent = entry?.name===p.name
   if (mode!=='ready') {
     const waiting = mode==='updating' && recent
-    const text = waiting ? `DeepSeek Flash заново оценивает риск до поставки. На складе ${num(p.stock)} шт.` : messages[mode]
+    const text = waiting ? `ИИ-аналитик заново оценивает риск до поставки. На складе ${num(p.stock)} шт.` : messages[mode]
     const loading = ['preparing','updating'].includes(mode)
     return `<div class="notice ${loading?'':'error'}">${icon(loading?'time':'warn')}${text}</div>`
   }
@@ -443,7 +443,7 @@ function decision(p) {
   const {deficit} = forecast(p)
   const fact = (key,value) => `<div class="fact"><span>${key}</span><div>${value}</div></div>`
   const caption = recent
-    ? `<div class="eyebrow">Вердикт DeepSeek Flash после приёмки</div>
+    ? `<div class="eyebrow">Вердикт ИИ-аналитика после приёмки</div>
       <div class="muted">${p.name} · +${num(entry.qty)} шт. · На складе ${num(p.stock)} шт. · Анализ от ${analysis.time} МСК</div>`
     : ''
   return `<div class="advice">${caption}
@@ -645,12 +645,12 @@ function settings() {
     <div class="stack">
       <section class="panel block" id="last">${lastAnalysis()}</section>
       <section class="panel block"><dl class="info">
-        <dt>Модель</dt><dd>DeepSeek Flash</dd>
+        <dt>Роль</dt><dd>ИИ-аналитик</dd>
         <dt>Приоритеты</dt><dd>Сначала ближайшая нехватка товара и маржа под риском. Затем лишний запас и неопределённость прогноза.</dd>
-        <dt>Что получает аналитик</dt><dd>По каждому аромату передаём продажи по площадкам за два периода, динамику по неделям, типичный день, акции и сравнение с прошлым сезоном.</dd>
+        <dt>Что получает ИИ-аналитик</dt><dd>По каждому аромату передаём продажи по площадкам за два периода, динамику по неделям, типичный день, акции и сравнение с прошлым сезоном.</dd>
         <dt>Запас и закупки</dt><dd>Остатки, даты и объёмы заказов и поступлений, подтверждённые сроки, условия переноса.</dd>
         <dt>Прогноз</dt><dd>Спрос по каждому сценарию, ожидаемый остаток, дата и объём дефицита, маржа с единицы и доход под риском.</dd>
-        <dt>Когда обновляется анализ</dt><dd>Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. Даже если после восстановления вы приняли столько же, DeepSeek Flash оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.</dd>
+        <dt>Когда обновляется анализ</dt><dd>Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. Даже если после восстановления вы приняли столько же, ИИ-аналитик оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.</dd>
       </dl><p class="muted">${disclosure}</p></section>
     </div></div></main>`
   scrollTo(0,0)
