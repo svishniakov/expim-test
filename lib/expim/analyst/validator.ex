@@ -529,6 +529,7 @@ defmodule Expim.Analyst.Validator do
 
   defp other_scenario_numbers(payload_product, selected) do
     other_scenarios = other_scenarios(payload_product, selected)
+    transit_quantity = get_in(payload_product, ["purchases", "order_in_transit"])
 
     fields = [
       {"demand", ["спрос", "прогноз"]},
@@ -542,7 +543,8 @@ defmodule Expim.Analyst.Validator do
         value = scenario[field],
         is_integer(value),
         value > 0,
-        value != selected[field] do
+        value != selected[field],
+        value != transit_quantity do
       {Integer.to_string(value), markers}
     end
     |> Enum.uniq()

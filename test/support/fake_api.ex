@@ -213,6 +213,9 @@ defmodule Expim.Test.FakeApi do
       "correct" ->
         response
 
+      "f15_correct" ->
+        f15_correct_response(response, data)
+
       "incomplete" ->
         %{response | "products" => Enum.drop(response["products"], 1)}
 
@@ -305,6 +308,31 @@ defmodule Expim.Test.FakeApi do
       end
 
     %{response | "products" => List.replace_at(response["products"], risk_index, updated)}
+  end
+
+  defp f15_correct_response(response, data) do
+    product_data = Enum.find(data["products"] || [], &(&1["id"] == "white_musk")) || %{}
+    selected = get_in(product_data, ["forecast", "selected"]) || %{}
+    stock = product_data["stock"]
+    demand = selected["demand"]
+    deficit = selected["deficit"]
+    first = selected["first_shortage"]
+    leftover = selected["leftover"]
+    transit = get_in(product_data, ["purchases", "order_in_transit"])
+
+    basis =
+      if is_integer(deficit) and deficit > 0 do
+        "На складе #{stock} шт. При спросе #{demand} партия #{transit} шт. придёт только 07.01, с #{first} не хватит #{deficit} шт."
+      else
+        "На складе #{stock} шт. При спросе #{demand} партия #{transit} шт. придёт только 07.01, остаток #{leftover} шт."
+      end
+
+    products =
+      Enum.map(response["products"], fn product ->
+        if product["id"] == "white_musk", do: Map.put(product, "basis", basis), else: product
+      end)
+
+    %{response | "products" => products}
   end
 
   defp update_first(response, fun) do
