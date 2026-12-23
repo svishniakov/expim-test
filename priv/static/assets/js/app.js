@@ -83,6 +83,61 @@
       destroyed() {
         window.removeEventListener("resize", this.onResize)
       }
+    },
+    OnboardingPointer: {
+      mounted() {
+        const card = this.el.querySelector("#onboarding-hint")
+        const openBtn = this.el.querySelector("#onboarding-open")
+        const guideBtn = document.getElementById("guide")
+
+        this.position = () => {
+          if (!card || !guideBtn) return
+          const rect = guideBtn.getBoundingClientRect()
+          if (!rect.width) return
+          const margin = 12
+          const cardWidth = card.offsetWidth
+          const center = rect.left + rect.width / 2
+          const left = Math.max(
+            margin,
+            Math.min(center - cardWidth / 2, window.innerWidth - cardWidth - margin)
+          )
+          const top = Math.min(rect.bottom + 14, Math.max(margin, window.innerHeight - card.offsetHeight - margin))
+          const arrowX = Math.max(22, Math.min(center - left, cardWidth - 22))
+
+          card.classList.add("positioned")
+          card.style.left = `${Math.round(left)}px`
+          card.style.top = `${Math.round(top)}px`
+          card.style.setProperty("--arrow-x", `${Math.round(arrowX)}px`)
+        }
+
+        this.onKeydown = event => {
+          if (event.key === "Escape") this.pushEvent("dismiss_onboarding", {})
+        }
+
+        this.onDismissLink = () => {
+          this.pushEvent("dismiss_onboarding", {})
+        }
+
+        window.addEventListener("resize", this.position)
+        window.addEventListener("scroll", this.position, { passive: true })
+        window.addEventListener("keydown", this.onKeydown)
+        if (openBtn) openBtn.addEventListener("click", this.onDismissLink)
+        if (guideBtn) guideBtn.addEventListener("click", this.onDismissLink)
+        this.openBtn = openBtn
+        this.guideBtn = guideBtn
+
+        requestAnimationFrame(this.position)
+      },
+      updated() {
+        if (this.position) this.position()
+      },
+      destroyed() {
+        window.removeEventListener("resize", this.position)
+        window.removeEventListener("scroll", this.position)
+        window.removeEventListener("keydown", this.onKeydown)
+        if (this.openBtn) this.openBtn.removeEventListener("click", this.onDismissLink)
+        if (this.guideBtn) this.guideBtn.removeEventListener("click", this.onDismissLink)
+      }
     }
   }
 

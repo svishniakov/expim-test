@@ -4,20 +4,46 @@ defmodule ExpimWeb.SessionRevocations do
   use Agent
 
   def start_link(_opts \\ []) do
-    Agent.start_link(fn -> MapSet.new() end, name: __MODULE__)
+    Agent.start_link(
+      fn -> %{revoked: MapSet.new(), onboarding_dismissed: MapSet.new()} end,
+      name: __MODULE__
+    )
   end
 
   def revoke(token) when is_binary(token) do
     case Process.whereis(__MODULE__) do
-      nil -> :ok
-      _pid -> Agent.update(__MODULE__, &MapSet.put(&1, token))
+      nil ->
+        :ok
+
+      _pid ->
+        Agent.update(__MODULE__, &Map.update!(&1, :revoked, fn s -> MapSet.put(s, token) end))
     end
   end
 
   def revoked?(token) when is_binary(token) do
     case Process.whereis(__MODULE__) do
       nil -> false
-      _pid -> Agent.get(__MODULE__, &MapSet.member?(&1, token))
+      _pid -> Agent.get(__MODULE__, &MapSet.member?(&1.revoked, token))
+    end
+  end
+
+  def dismiss_onboarding(token) when is_binary(token) do
+    case Process.whereis(__MODULE__) do
+      nil ->
+        :ok
+
+      _pid ->
+        Agent.update(
+          __MODULE__,
+          &Map.update!(&1, :onboarding_dismissed, fn s -> MapSet.put(s, token) end)
+        )
+    end
+  end
+
+  def onboarding_dismissed?(token) when is_binary(token) do
+    case Process.whereis(__MODULE__) do
+      nil -> false
+      _pid -> Agent.get(__MODULE__, &MapSet.member?(&1.onboarding_dismissed, token))
     end
   end
 end
@@ -99,4 +125,16 @@ defmodule ExpimWeb.Auth do
     ExpimWeb.SessionRevocations.revoke(token)
     close_session(token)
   end
+
+  def dismiss_onboarding(token) when is_binary(token) do
+    ExpimWeb.SessionRevocations.dismiss_onboarding(token)
+  end
+
+  def dismiss_onboarding(_), do: :ok
+
+  def onboarding_dismissed?(token) when is_binary(token) do
+    ExpimWeb.SessionRevocations.onboarding_dismissed?(token)
+  end
+
+  def onboarding_dismissed?(_), do: false
 end

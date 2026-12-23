@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EXPIM Control — Описание решения и гид по продукту</title>
+    <link rel="icon" href="data:," />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url("/fonts/InterVariable.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+      }
+
+      :root {
+        --canvas: #f6f7f9;
+        --surface: #ffffff;
+        --surface-subtle: #f1f3f6;
+        --ink: #191a1d;
+        --ink-soft: #3c424b;
+        --muted: #606770;
+        --border: #e1e4e9;
+        --accent: #ef5b24;
+        --accent-dark: #a23a12;
+        --peach: #fff5ec;
+        --peach-border: #f0cbb8;
+        --green: #126d50;
+        --green-bg: #edf9f3;
+        --green-border: #c3e7d6;
+        --blue: #2f54a3;
+        --blue-bg: #eef3fc;
+        --blue-border: #c9d9f6;
+        --dark: #1c1e22;
+        --radius: 13px;
+        --radius-sm: 8px;
+        --shadow: 0 1px 3px rgba(22, 33, 50, 0.04);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font: 14.5px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.011em;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      h1, h2, h3, h4, p, ul, ol {
+        margin: 0;
+      }
+
+      a {
+        color: var(--accent-dark);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.88em;
+        background: var(--surface-subtle);
+        padding: 2px 6px;
+        border-radius: 5px;
+        color: var(--ink);
+      }
+
+      /* Top sticky bar */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .shell {
+        width: min(1080px, 100% - 48px);
+        margin: 0 auto;
+      }
+
+      .topbar-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        min-height: 60px;
+        flex-wrap: wrap;
+        padding: 8px 0;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 16px;
+        font-weight: 500;
+        letter-spacing: -0.45px;
+        color: var(--ink);
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand b {
+        font-size: 17px;
+        font-weight: 800;
+        letter-spacing: -0.7px;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+
+      .nav-links a {
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+
+      .nav-links a:hover {
+        background: var(--surface-subtle);
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 36px;
+        padding: 6px 14px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 550;
+        white-space: nowrap;
+        box-shadow: 0 1px 2px rgba(23, 23, 25, 0.04);
+        transition: background 120ms, border-color 120ms;
+      }
+
+      .btn:hover {
+        background: var(--canvas);
+        text-decoration: none;
+      }
+
+      .btn.primary {
+        background: #232428;
+        border-color: #232428;
+        color: #fff;
+      }
+
+      .btn.primary:hover {
+        background: #09090b;
+        border-color: #09090b;
+      }
+
+      /* Page layout */
+      main {
+        padding: 32px 0 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 32px;
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+      }
+
+      /* Hero */
+      .hero {
+        padding: 34px 36px 32px;
+        background: linear-gradient(135deg, #fff8f3 0%, #ffffff 48%, #f8fafc 100%);
+        border-color: #ecd9cc;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--peach);
+        border: 1px solid var(--peach-border);
+        color: var(--accent-dark);
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+
+      .hero h1 {
+        font-size: clamp(26px, 3.2vw, 36px);
+        line-height: 1.18;
+        font-weight: 720;
+        letter-spacing: -0.9px;
+        max-width: 820px;
+      }
+
+      .hero-lead {
+        margin-top: 14px;
+        font-size: 16px;
+        line-height: 1.6;
+        color: var(--ink-soft);
+        max-width: 780px;
+      }
+
+      .hero-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 22px;
+      }
+
+      .kpi-strip {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 28px;
+        padding-top: 24px;
+        border-top: 1px solid #eadfd6;
+      }
+
+      .kpi {
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+
+      .kpi span {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .kpi strong {
+        display: block;
+        font-size: 22px;
+        line-height: 1.25;
+        font-weight: 680;
+        letter-spacing: -0.6px;
+        margin: 4px 0 3px;
+      }
+
+      .kpi small {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.4;
+      }
+
+      .kpi.good strong {
+        color: var(--green);
+      }
+
+      .kpi.risk strong {
+        color: var(--accent-dark);
+      }
+
+      /* Section headings */
+      section.block {
+        scroll-margin-top: 76px;
+      }
+
+      .section-head {
+        margin-bottom: 16px;
+      }
+
+      .section-num {
+        display: inline-block;
+        font-size: 11.5px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--accent-dark);
+        margin-bottom: 4px;
+      }
+
+      .section-head h2 {
+        font-size: clamp(20px, 2.2vw, 25px);
+        line-height: 1.25;
+        font-weight: 690;
+        letter-spacing: -0.6px;
+      }
+
+      .section-head p {
+        margin-top: 6px;
+        color: var(--muted);
+        font-size: 14.5px;
+        max-width: 760px;
+      }
+
+      /* Cards & grids */
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .card {
+        padding: 22px 24px;
+      }
+
+      .card h3 {
+        font-size: 16px;
+        font-weight: 640;
+        letter-spacing: -0.3px;
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .card p {
+        color: var(--ink-soft);
+        font-size: 14px;
+      }
+
+      .card p + p {
+        margin-top: 10px;
+      }
+
+      .callout {
+        padding: 16px 20px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-subtle);
+        font-size: 14px;
+        color: var(--ink-soft);
+      }
+
+      .callout.peach {
+        background: var(--peach);
+        border-color: var(--peach-border);
+        color: #4f2f1e;
+      }
+
+      .callout.green {
+        background: var(--green-bg);
+        border-color: var(--green-border);
+        color: #164936;
+      }
+
+      .callout strong {
+        color: inherit;
+      }
+
+      /* Product showcase cards */
+      .sku-card {
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .sku-card.urgent {
+        border-color: var(--peach-border);
+        background: linear-gradient(160deg, #fff7f1 0%, #ffffff 55%);
+      }
+
+      .sku-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .sku-name {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 17px;
+        font-weight: 660;
+        letter-spacing: -0.4px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .badge.risk {
+        background: #ffe8d9;
+        color: var(--accent-dark);
+      }
+
+      .badge.ok {
+        background: var(--green-bg);
+        color: var(--green);
+      }
+
+      .badge.neutral {
+        background: var(--surface-subtle);
+        color: var(--muted);
+      }
+
+      .sku-subtitle {
+        font-size: 13px;
+        font-weight: 560;
+        color: var(--muted);
+        margin-top: -6px;
+      }
+
+      .kv-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px 0;
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+      }
+
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .kv span {
+        color: var(--muted);
+      }
+
+      .kv b {
+        font-weight: 600;
+        text-align: right;
+      }
+
+      .kv b.risk {
+        color: var(--accent-dark);
+      }
+
+      .kv b.good {
+        color: var(--green);
+      }
+
+      .sku-takeaway {
+        font-size: 13.5px;
+        color: var(--ink-soft);
+        margin-top: auto;
+      }
+
+      /* Tables */
+      .table-box {
+        overflow-x: auto;
+        margin-top: 16px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+      }
+
+      th, td {
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      th {
+        background: #f9fafb;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      tr:last-child td {
+        border-bottom: 0;
+      }
+
+      td.num, th.num {
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      /* Formula & interpretation boxes */
+      .formula-box {
+        background: #f8f9fb;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        margin: 12px 0;
+        font-weight: 600;
+        font-size: 14px;
+        color: var(--ink);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .formula-pill {
+        background: #fff;
+        border: 1px solid var(--border);
+        padding: 4px 10px;
+        border-radius: 6px;
+      }
+
+      .formula-pill.green {
+        background: var(--green-bg);
+        border-color: var(--green-border);
+        color: var(--green);
+      }
+
+      .formula-pill.risk {
+        background: var(--peach);
+        border-color: var(--peach-border);
+        color: var(--accent-dark);
+      }
+
+      /* Screens list */
+      .feature-list {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .feature-list li {
+        position: relative;
+        padding-left: 18px;
+        font-size: 13.5px;
+        color: var(--ink-soft);
+      }
+
+      .feature-list li::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 8px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+
+      /* Pipeline diagram */
+      .pipeline {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 16px;
+      }
+
+      .stage {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 16px;
+        position: relative;
+      }
+
+      .stage-step {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: var(--peach);
+        color: var(--accent-dark);
+        font-size: 12px;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+
+      .stage h4 {
+        font-size: 14.5px;
+        font-weight: 640;
+        margin-bottom: 6px;
+      }
+
+      .stage p {
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+
+      /* Walkthrough checklist */
+      .steps {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .step-card {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr);
+        gap: 16px;
+        padding: 20px 22px;
+        align-items: start;
+      }
+
+      .step-num {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        background: #232428;
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 17px;
+        font-weight: 700;
+      }
+
+      .step-body h3 {
+        font-size: 16px;
+        font-weight: 650;
+        margin-bottom: 6px;
+      }
+
+      .step-body p {
+        font-size: 14px;
+        color: var(--ink-soft);
+      }
+
+      .step-expect {
+        margin-top: 10px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        background: var(--green-bg);
+        color: #164936;
+        font-size: 13px;
+      }
+
+      /* Footer CTA */
+      .footer-cta {
+        padding: 28px 32px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        flex-wrap: wrap;
+        background: #1d2126;
+        color: #fff;
+        border-color: #1d2126;
+      }
+
+      .footer-cta h2 {
+        font-size: 20px;
+        font-weight: 660;
+        letter-spacing: -0.4px;
+      }
+
+      .footer-cta p {
+        color: #b7bec8;
+        font-size: 14px;
+        margin-top: 4px;
+      }
+
+      .footer-cta .btn {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .footer-cta .btn:hover {
+        background: #d94c19;
+        border-color: #d94c19;
+      }
+
+      /* Responsive */
+      @media (max-width: 960px) {
+        .kpi-strip,
+        .pipeline {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .grid-3 {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .shell {
+          width: calc(100% - 28px);
+        }
+
+        .nav-links {
+          display: none;
+        }
+
+        .hero {
+          padding: 24px 20px;
+        }
+
+        .grid-2,
+        .kpi-strip,
+        .pipeline {
+          grid-template-columns: 1fr;
+        }
+
+        .card,
+        .sku-card,
+        .step-card,
+        .footer-cta {
+          padding: 18px;
+        }
+
+        .step-card {
+          grid-template-columns: 1fr;
+          gap: 10px;
+        }
+
+        .step-num {
+          width: 34px;
+          height: 34px;
+          font-size: 14px;
+          border-radius: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <a href="/summary" class="brand">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#ef5b24" d="M5 2h19l-3 5H2zm-2 8h16l-3 4H0zm2 7h17l-3 5H2z" />
+          </svg>
+          <span><b>EXPIM</b> Control</span>
+        </a>
+        <nav class="nav-links" aria-label="Разделы презентации">
+          <a href="#why">Зачем продукт</a>
+          <a href="#cases">Три товара</a>
+          <a href="#screens">Что сделано</a>
+          <a href="#how-to-read">Как читать данные</a>
+          <a href="#ai">ИИ-аналитик</a>
+          <a href="#walkthrough">Маршрут проверки</a>
+          <a href="#tech">Устройство</a>
+        </nav>
+        <a href="/summary" class="btn primary">← Вернуться в приложение</a>
+      </div>
+    </header>
+
+    <main class="shell">
+      <!-- HERO -->
+      <section class="panel hero">
+        <span class="eyebrow">Презентация тестового задания · Онбординг для проверяющего</span>
+        <h1>EXPIM Control — контроль продаж, скидок и запасов до поставки с фоновым ИИ-аналитиком</h1>
+        <p class="hero-lead">
+          Это рабочее приложение для владельца магазина трёх ароматов на <b>Ozon и Wildberries</b> с общим складом.
+          Оно за один взгляд отвечает на три главных вопроса собственника:
+          <b>сколько денег реально осталось с продаж</b>, <b>окупились ли скидки</b> и
+          <b>какой товар закончится до плановой поставки 7 января — и что нужно сделать сегодня</b>.
+        </p>
+        <div class="hero-actions">
+          <a href="#walkthrough" class="btn primary">Пройти маршрут проверки за 5 минут ↓</a>
+          <a href="/summary" class="btn">Открыть живую сводку</a>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi good">
+            <span>Осталось с продаж за 30 дней</span>
+            <strong>723 900 ₽</strong>
+            <small>Из 3 250 410 ₽ выручки (+81 900 ₽ к прошлым 30 дням)</small>
+          </div>
+          <div class="kpi">
+            <span>Срез данных и горизонт</span>
+            <strong>23.12 → 07.01</strong>
+            <small>15 полных дней до подтверждённой поставки утром 7 января</small>
+          </div>
+          <div class="kpi risk">
+            <span>Под риском дефицита</span>
+            <strong>178 500 ₽</strong>
+            <small>«Белый мускус» закончится 25 декабря — не хватит 510 шт.</small>
+          </div>
+          <div class="kpi">
+            <span>ИИ-аналитик с верификацией</span>
+            <strong>100% фактов</strong>
+            <small>Все числа и даты в советах сверяются с расчётом до показа</small>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 1: WHY -->
+      <section class="block" id="why">
+        <div class="section-head">
+          <span class="section-num">01 · Зачем этот продукт</span>
+          <h2>Какую бизнес-проблему решает EXPIM Control</h2>
+          <p>
+            Классические отчёты маркетплейсов показывают выручку и штуки, но скрывают две дорогие ловушки:
+            подмену устойчивого роста разовой акцией и потерю маржи из-за обнуления склада перед праздниками.
+          </p>
+        </div>
+
+        <div class="grid-2">
+          <article class="panel card">
+            <h3>Ловушка № 1: «Рост продаж» не всегда означает рост спроса</h3>
+            <p>
+              У <b>«Белого мускуса»</b> продажи органически растут четвёртую неделю подряд — без единой скидки.
+              У <b>«Чёрной ванили»</b> объём подскочил до 100 шт. за один день из-за скидки 18,6%,
+              но денег за этот день осталось ровно столько же, сколько в обычный день (6 000 ₽).
+            </p>
+            <p>
+              Если автоматически увеличить закупки по обоим товарам, «Белый мускус» всё равно закончится
+              в декабре (упущенный доход 178 500 ₽), а деньги заморозятся в лишних остатках «Чёрной ванили».
+            </p>
+          </article>
+
+          <article class="panel card">
+            <h3>Ловушка № 2: Товар «в пути» не спасёт продажи завтра</h3>
+            <p>
+              У всех трёх ароматов уже оформлены заказы от 15 декабря с подтверждённой доставкой утром
+              <b>7 января 2027 года</b>. Эти партии не попадут на полку в декабре.
+            </p>
+            <p>
+              EXPIM Control отделяет <b>текущий остаток на складе</b> от <b>партии в пути</b>,
+              считает точную дату первой нехватки с учётом новогоднего сезона, оценивает
+              <b>маржинальный доход под риском</b> и помогает смоделировать досрочную поставку
+              или зафиксировать реальную приёмку на склад.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 2: THREE PRODUCTS -->
+      <section class="block" id="cases">
+        <div class="section-head">
+          <span class="section-num">02 · Демосценарий</span>
+          <h2>Три аромата — три показательных бизнес-кейса</h2>
+          <p>
+            Все данные в приложении демонстрационные, зафиксированы на утро <b>23 декабря 2026 года</b>
+            и специально сконструированы так, чтобы показать три принципиально разные ситуации управления запасами.
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <article class="panel sku-card urgent">
+            <div class="sku-head">
+              <div class="sku-name">
+                <svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true">
+                  <rect x="7" y="2" width="10" height="6" rx="1.4" fill="#26262a" />
+                  <rect x="4" y="8" width="16" height="18" rx="3" fill="#ded5bf" stroke="#1112" />
+                  <rect x="7" y="13" width="10" height="8" rx=".7" fill="#fffdf8" />
+                </svg>
+                Белый мускус
+              </div>
+              <span class="badge risk">Под риском</span>
+            </div>
+            <div class="sku-subtitle">Устойчивый рост + новогодний пик</div>
+            <div class="kv-list">
+              <div class="kv"><span>Цена / маржа с 1 шт.</span><b>1 490 ₽ / 350 ₽</b></div>
+              <div class="kv"><span>Динамика за 4 недели</span><b>37 → 39 → 41 → 43 шт./д</b></div>
+              <div class="kv"><span>На складе / в пути к 07.01</span><b>120 шт. / 600 шт.</b></div>
+              <div class="kv"><span>Сезонный спрос (15 дней)</span><b>630 шт. (50 дек / 30 янв)</b></div>
+              <div class="kv"><span>Первая нехватка и дефицит</span><b class="risk">25.12 · −510 шт.</b></div>
+              <div class="kv"><span>Маржа под риском</span><b class="risk">178 500 ₽</b></div>
+            </div>
+            <p class="sku-takeaway">
+              <b>Решение:</b> не ждать 7 января и не дублировать заказ. Узнать сегодня у поставщика,
+              можно ли ускорить <b>510 из 600 заказанных шт.</b> к утру 25 декабря (оставшиеся 90 шт. приедут 07.01).
+            </p>
+          </article>
+
+          <article class="panel sku-card">
+            <div class="sku-head">
+              <div class="sku-name">
+                <svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true">
+                  <rect x="7" y="2" width="10" height="6" rx="1.4" fill="#26262a" />
+                  <rect x="4" y="8" width="16" height="18" rx="3" fill="#5a504a" stroke="#1112" />
+                  <rect x="7" y="13" width="10" height="8" rx=".7" fill="#fffdf8" />
+                </svg>
+                Чёрная ваниль
+              </div>
+              <span class="badge ok">Хватит</span>
+            </div>
+            <div class="sku-subtitle">4 акции (5 дней со скидками) за месяц</div>
+            <div class="kv-list">
+              <div class="kv"><span>Цена / маржа без скидки</span><b>1 290 ₽ / 300 ₽</b></div>
+              <div class="kv"><span>Типичный день (медиана)</span><b>20 шт. (6 000 ₽)</b></div>
+              <div class="kv"><span>На складе / в пути к 07.01</span><b>325 шт. / 300 шт.</b></div>
+              <div class="kv"><span>Прогноз спроса (15 дней)</span><b>300 шт. (без сезон. роста)</b></div>
+              <div class="kv"><span>Останется к 07.01</span><b class="good">25 шт. (риск 0 ₽)</b></div>
+              <div class="kv"><span>Лучшая / пустая акция</span><b>18.12 (+3 000 ₽) / 22.12 (0 ₽)</b></div>
+            </div>
+            <p class="sku-takeaway">
+              <b>Решение:</b> оставить заказ без изменений. В карточке товара можно разобрать каждый день
+              скидки и увидеть, какие акции принесли доп. прибыль, а какие лишь «сожгли» маржу.
+            </p>
+          </article>
+
+          <article class="panel sku-card">
+            <div class="sku-head">
+              <div class="sku-name">
+                <svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true">
+                  <rect x="7" y="2" width="10" height="6" rx="1.4" fill="#26262a" />
+                  <rect x="4" y="8" width="16" height="18" rx="3" fill="#abbc82" stroke="#1112" />
+                  <rect x="7" y="13" width="10" height="8" rx=".7" fill="#fffdf8" />
+                </svg>
+                Бергамот
+              </div>
+              <span class="badge ok">Хватит</span>
+            </div>
+            <div class="sku-subtitle">Стабильный спрос без истории прошлого сезона</div>
+            <div class="kv-list">
+              <div class="kv"><span>Цена / маржа с 1 шт.</span><b>1 190 ₽ / 280 ₽</b></div>
+              <div class="kv"><span>Продажи каждый день</span><b>15 шт. (10 Ozon + 5 WB)</b></div>
+              <div class="kv"><span>На складе / в пути к 07.01</span><b>360 шт. / 225 шт.</b></div>
+              <div class="kv"><span>Прогноз (по типичному)</span><b>225 шт. (истории нет)</b></div>
+              <div class="kv"><span>Останется к 07.01</span><b class="good">135 шт. (риск 0 ₽)</b></div>
+              <div class="kv"><span>Особенность</span><b>Нет данных прошлого года</b></div>
+            </div>
+            <p class="sku-takeaway">
+              <b>Решение:</b> заказ менять не нужно — запас покрывает прогноз с резервом.
+              При этом система честно предупреждает об отсутствии прошлогодней базы и советует наблюдать за праздниками.
+            </p>
+          </article>
+        </div>
+
+        <div class="panel table-box">
+          <table>
+            <thead>
+              <tr>
+                <th>Акции «Чёрной ванили» за 30 дней</th>
+                <th class="num">Цена</th>
+                <th class="num">Скидка</th>
+                <th class="num">Продано (Ozon + WB)</th>
+                <th class="num">С 1 шт.</th>
+                <th class="num">Осталось за день</th>
+                <th>Эффект к обычному дню (6 000 ₽)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>01 декабря</b></td>
+                <td class="num">1 090 ₽</td>
+                <td class="num">−15,5%</td>
+                <td class="num">45 шт. (27 + 18)</td>
+                <td class="num">100 ₽</td>
+                <td class="num"><b>4 500 ₽</b></td>
+                <td><span class="badge risk">−1 500 ₽</span> Объём вырос в 2,25×, но скидка съела заработок</td>
+              </tr>
+              <tr>
+                <td><b>10 декабря</b></td>
+                <td class="num">1 190 ₽</td>
+                <td class="num">−7,8%</td>
+                <td class="num">38 шт. (23 + 15)</td>
+                <td class="num">200 ₽</td>
+                <td class="num"><b>7 600 ₽</b></td>
+                <td><span class="badge ok">+1 600 ₽</span> Умеренная скидка окупилась с плюсом</td>
+              </tr>
+              <tr>
+                <td><b>11 декабря</b></td>
+                <td class="num">1 190 ₽</td>
+                <td class="num">−7,8%</td>
+                <td class="num">32 шт. (19 + 13)</td>
+                <td class="num">200 ₽</td>
+                <td class="num"><b>6 400 ₽</b></td>
+                <td><span class="badge ok">+400 ₽</span> Второй день акции — спрос ниже, но всё ещё в плюсе</td>
+              </tr>
+              <tr>
+                <td><b>18 декабря</b></td>
+                <td class="num">1 140 ₽</td>
+                <td class="num">−11,6%</td>
+                <td class="num">60 шт. (36 + 24)</td>
+                <td class="num">150 ₽</td>
+                <td class="num"><b>9 000 ₽</b></td>
+                <td><span class="badge ok">+3 000 ₽</span> Лучший день по заработку — открывается по умолчанию</td>
+              </tr>
+              <tr>
+                <td><b>22 декабря</b></td>
+                <td class="num">1 050 ₽</td>
+                <td class="num">−18,6%</td>
+                <td class="num">100 шт. (60 + 40)</td>
+                <td class="num">60 ₽</td>
+                <td class="num"><b>6 000 ₽</b></td>
+                <td><span class="badge neutral">0 ₽</span> Продали в 5× больше штук, а заработали как обычно</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 3: WHAT IS BUILT -->
+      <section class="block" id="screens">
+        <div class="section-head">
+          <span class="section-num">03 · Что сделано</span>
+          <h2>Экраны и возможности продукта</h2>
+          <p>
+            Интерфейс работает как единое реактивное LiveView-приложение: переходы мгновенны,
+            все открытые вкладки синхронизируются в реальном времени, а данные переживают перезагрузку
+            страницы, выход и перезапуск контейнера.
+          </p>
+        </div>
+
+        <div class="grid-2">
+          <article class="panel card">
+            <h3>1. Сводка (<code>/summary</code>)</h3>
+            <p>Главный экран собственника сразу после входа.</p>
+            <ul class="feature-list">
+              <li><b>Уравнение денег</b> за 7, 14 или 30 дней в сравнении с предыдущим равным периодом + окно детализации расходов (закупка отдельно от комиссий и доставки).</li>
+              <li><b>Интерактивный график «По дням»</b> с переключением <b>Деньги / Штуки</b>. Выбор дня мышью, касанием или стрелками клавиатуры, сравнение со вчерашним днём и прямой переход в день акции.</li>
+              <li><b>Карточка внимания «Что сделать сегодня»</b> — появляется только при прогнозируемом дефиците. Если дефицита нет, заменяется спокойным статусом «До 7 января товара хватит».</li>
+              <li><b>Таблица всех товаров</b> с сегодняшней и средней ценой, счётчиком акций, деньгами, складом и статусом до 7 января + общий <b>Журнал приёмок</b>.</li>
+            </ul>
+          </article>
+
+          <article class="panel card">
+            <h3>2. Страница товара (<code>/products/:id</code>)</h3>
+            <p>Глубокий разбор одного аромата и рабочие инструменты.</p>
+            <ul class="feature-list">
+              <li><b>Выводы ИИ-аналитика</b> наверху страницы: вердикт, основание, действие, что может измениться и живой статус анализа после приёмки.</li>
+              <li><b>Трёхдорожечный график «Цена, продажи и заработок»</b> на одной шкале дней + чек дня в сравнении с обычным днём и расчёт точки безубыточности скидки.</li>
+              <li><b>Калькулятор закупки</b> — моделирует, сколько штук нужно докупить отдельно и сколько это стоит при разном объёме досрочной доставки (без записи и без вызовов ИИ).</li>
+              <li><b>Приёмка на склад</b> двух видов (сверх заказа или из заказа на 7 января), доказательная база прогноза, баланс склада с 25.11 и разбивка Ozon / Wildberries.</li>
+            </ul>
+          </article>
+
+          <article class="panel card">
+            <h3>3. Настройки ИИ-аналитика (<code>/settings</code>)</h3>
+            <p>Полная прозрачность работы ИИ в режиме «только для чтения».</p>
+            <ul class="feature-list">
+              <li><b>Дословный системный промпт</b> из того же источника в коде, который уходит в запрос.</li>
+              <li><b>Ход анализа</b> в реальном времени и <b>последний готовый срез</b> (время по Москве, остатки всех трёх ароматов, отметка «Актуален» или «Устарел»).</li>
+              <li><b>Состав передаваемых данных</b>, правила обновления и уведомление о возможной платности запросов (не засоряет сводку).</li>
+              <li>Кнопка «Вернуться к аналитике» возвращает ровно на ту страницу, откуда открыли настройки, сохраняя выбранный период и день.</li>
+            </ul>
+          </article>
+
+          <article class="panel card">
+            <h3>4. Управление демо, доступ и помощь</h3>
+            <p>Все вспомогательные сценарии для безопасной эксплуатации и повторных показов.</p>
+            <ul class="feature-list">
+              <li><b>Авторизация</b> защищает и HTTP-маршруты, и WebSocket LiveView. Выход мгновенно закрывает все открытые вкладки этой сессии.</li>
+              <li><b>Окно «Как считаем»</b> в шапке кратко фиксирует все допущения расчётов.</li>
+              <li><b>«Сбросить демо»</b> (с подтверждением) возвращает исходные остатки (120 / 325 / 360 шт.), восстанавливает партии в пути (600 / 300 / 225 шт.), очищает журнал и мгновенно подставляет готовый исходный анализ без нового запроса к ИИ.</li>
+              <li><b>Адаптивность</b> — все экраны и графики работают без горизонтальной прокрутки от 390 px (телефон) до широких мониторов.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 4: HOW TO READ DATA -->
+      <section class="block" id="how-to-read">
+        <div class="section-head">
+          <span class="section-num">04 · Как читать и интерпретировать данные</span>
+          <h2>Ключевые формулы и правила расчёта</h2>
+          <p>
+            Все финансовые и складские показатели вычисляются детерминированными чистыми функциями на сервере —
+            одними и теми же для интерфейса, запроса к ИИ-аналитику и валидатора ответов.
+          </p>
+        </div>
+
+        <div class="grid-2">
+          <article class="panel card">
+            <h3>1. Уравнение денег и юнит-экономика</h3>
+            <div class="formula-box">
+              <span class="formula-pill">Продали на</span>
+              <span>−</span>
+              <span class="formula-pill">Закупка + Комиссии и доставка</span>
+              <span>=</span>
+              <span class="formula-pill green">Осталось с продаж</span>
+            </div>
+            <p>
+              <b>Важно:</b> «Осталось с продаж» — это маржинальный доход <b>до налогов и постоянных расходов</b>
+              (аренда, зарплаты). Закупочная стоимость учитывается только для <b>проданных штук</b>:
+              приёмка новой партии на склад не искажает финрезультат прошлых дней.
+            </p>
+            <p>
+              <b>Средняя цена за период</b> = сумма продаж ÷ число проданных штук (учитывает дни со скидками).
+              <b>Цена сегодня</b> — актуальная цена 23 декабря без скидки.
+            </p>
+          </article>
+
+          <article class="panel card">
+            <h3>2. Прогноз дефицита и доход под риском</h3>
+            <div class="formula-box">
+              <span class="formula-pill">9 дн. декабря × дек. темп</span>
+              <span>+</span>
+              <span class="formula-pill">6 дн. января × янв. темп</span>
+              <span>=</span>
+              <span class="formula-pill risk">Спрос до 07.01</span>
+            </div>
+            <p>
+              Прогноз всегда строится по фиксированной 28-дневной базе (<b>25.11–22.12</b>) с поправкой
+              на прошлый новогодний сезон (если есть сопоставимая история). Переключение периода отчёта
+              (7 / 14 / 30 дней) <b>не меняет</b> склад, прогноз и риск.
+            </p>
+            <p>
+              Для «типичного дня» используется <b>медиана</b>, а не среднее: поэтому акции «Чёрной ванили»
+              не раздувают прогноз. <b>Доход под риском</b> = <code>Дефицит × Маржа с 1 шт.</code> — это
+              потенциально упущенный доход, если прогноз сбудется (убыток ещё не возник).
+            </p>
+          </article>
+
+          <article class="panel card">
+            <h3>3. Два вида приёмки на склад</h3>
+            <p>При вводе приёмки пользователь выбирает источник партии:</p>
+            <ul class="feature-list">
+              <li><b>Дополнительная партия сверх заказа</b> — увеличивает остаток на складе, а количество в пути к 7 января <b>не меняется</b>.</li>
+              <li><b>Из заказа на 7 января</b> — увеличивает остаток на складе и <b>уменьшает партию в пути</b> на то же число. Принять больше остатка в пути невозможно (проверяется внутри транзакции SQLite, включая гонку двух вкладок).</li>
+            </ul>
+            <p>
+              Если весь заказ уже получен (в пути 0 шт.), опция «Из заказа» автоматически скрывается.
+            </p>
+          </article>
+
+          <article class="panel card">
+            <h3>4. Сравнение периодов и допущения демо</h3>
+            <p>
+              В сводке и карточке товара доступны периоды <b>7, 14 и 30 дней</b> по 22 декабря включительно —
+              рядом всегда считается предыдущий период той же длины.
+            </p>
+            <ul class="feature-list">
+              <li>Для сравнения двух 30-дневных периодов продажи за <b>24–27 октября</b> приняты равными продажам 28 октября (об этом честно сказано в окне «Как считаем»).</li>
+              <li><b>«Обычно»</b> в чеке дня — среднее по дням <b>без скидок</b> в выбранном периоде.</li>
+              <li>Демоданные не содержат возвратов, а одна лишь динамика графика не доказывает причинно-следственную связь со скидкой.</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 5: HOW AI ANALYST WORKS -->
+      <section class="block" id="ai">
+        <div class="section-head">
+          <span class="section-num">05 · Как работает ИИ-аналитик</span>
+          <h2>Надёжная интеграция с внешней языковой моделью</h2>
+          <p>
+            В приложении нет заготовленных текстовых ответов: ИИ-аналитик обращается в фоне к внешнему HTTP API,
+            но каждый ответ проходит жёсткую автоматическую проверку фактов перед тем, как попасть на экран.
+          </p>
+        </div>
+
+        <div class="pipeline">
+          <div class="stage">
+            <span class="stage-step">1</span>
+            <h4>Сборка фактов</h4>
+            <p>
+              После старта или новой приёмки в одной транзакции SQLite фиксируется приёмка и создаётся
+              задача анализа с отпечатком данных <code>state_key</code>.
+            </p>
+          </div>
+          <div class="stage">
+            <span class="stage-step">2</span>
+            <h4>Фоновый запрос</h4>
+            <p>
+              Один запрос сразу по трём товарам уходит в фоне (общий лимит 120 с). Во всех вкладках
+              синхронно отображается спиннер и прогресс анализа.
+            </p>
+          </div>
+          <div class="stage">
+            <span class="stage-step">3</span>
+            <h4>Валидация фактов</h4>
+            <p>
+              Перед показом проверяются JSON-схема (12 полей), вердикт, все числа и даты внутри
+              текста ответа и бизнес-инварианты.
+            </p>
+          </div>
+          <div class="stage">
+            <span class="stage-step">4</span>
+            <h4>Обновление UI</h4>
+            <p>
+              Через PubSub выводы появляются без перезагрузки. При сбое связи или отклонении ответа
+              расчёты работают, а анализ можно повторить кнопкой.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top: 16px;">
+          <div class="callout peach">
+            <b>Защита от галлюцинаций и подмены сценариев:</b> если модель в тексте совета назовёт число
+            или дату из другого сценария прогноза (например, типичного вместо сезонного), выдумает число
+            или посоветует «ускорить заказ», когда в пути уже 0 шт., — валидатор целиком отклонит такой ответ
+            и покажет честное предупреждение, оставив точные расчёты на экране.
+          </div>
+          <div class="callout green">
+            <b>Защита от гонок, дублей и лишних трат:</b> навигация, фильтры периодов, выбор дней и
+            калькулятор закупки <b>не отправляют запросов</b>. Повторная отправка той же приёмки блокируется
+            уникальным <code>operation_key</code>, а запоздалый ответ на прежнюю приёмку никогда не перетрёт
+            более свежий анализ. Приватные данные, журнал и секреты в модель не передаются.
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 6: WALKTHROUGH -->
+      <section class="block" id="walkthrough">
+        <div class="section-head">
+          <span class="section-num">06 · Маршрут проверки (5 минут)</span>
+          <h2>Что покликать, чтобы увидеть продукт в деле</h2>
+          <p>
+            Рекомендуемая последовательность шагов для полной проверки функциональности.
+            В конце вы сможете одной кнопкой вернуть всё в исходное состояние.
+          </p>
+        </div>
+
+        <div class="steps">
+          <article class="panel step-card">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <h3>Изучите сводку, периоды и график по дням</h3>
+              <p>
+                На странице <b>Сводка</b> попереключайте период <b>30 → 14 → 7 дней</b> и откройте
+                <b>«Посмотреть расходы»</b>. Затем поводите курсором (или стрелками) по графику <b>«По дням»</b>,
+                переключите режим <b>Деньги / Штуки</b>, выберите <b>22 декабря</b> и нажмите
+                <b>«Открыть этот день»</b> в подсвеченной плашке акции.
+              </p>
+              <div class="step-expect">
+                <b>Что увидите:</b> 22 декабря продано 158 шт. на 186 920 ₽, но осталось ровно 25 250 ₽ —
+                столько же, сколько 21 декабря при 78 шт. Ссылка откроет «Чёрную ваниль» точно на 22.12.
+              </div>
+            </div>
+          </article>
+
+          <article class="panel step-card">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <h3>Разберите эффективность акций у «Чёрной ванили»</h3>
+              <p>
+                На трёхдорожечном графике <b>«Цена, продажи и заработок»</b> покликайте кнопки
+                <b>«Дни со скидкой»</b> под графиком (01 дек, 10 дек, 11 дек, 18 дек, 22 дек) и посмотрите
+                сравнение с обычным днём в правой панели.
+              </p>
+              <div class="step-expect">
+                <b>Что увидите:</b> 18 декабря скидка −11,6% принесла <b>9 000 ₽ (+3 000 ₽ к обычному)</b>,
+                а 1 декабря скидка −15,5% опустила заработок до <b>4 500 ₽ (−1 500 ₽)</b>.
+              </div>
+            </div>
+          </article>
+
+          <article class="panel step-card">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <h3>Откройте проблемный товар и смоделируйте закупку</h3>
+              <p>
+                Нажмите <b>«← К сводке»</b> и перейдите в <b>«Белый мускус»</b> из оранжевой карточки риска.
+                Прочитайте вердикт ИИ-аналитика, раскройте <b>«Как получили прогноз в 630 шт.»</b> и
+                <b>«Заказы и остаток»</b>, затем откройте <b>«Рассчитать закупку»</b> и попробуйте кнопки
+                <b>Ни одной / 255 шт. / 510 шт.</b>
+              </p>
+              <div class="step-expect">
+                <b>Что увидите:</b> при переносе 255 шт. из заказа нужно докупить 255 шт. за 229 500 ₽;
+                при переносе 510 шт. докупать ничего не нужно (0 ₽), а на 7 января останется 90 шт.
+              </div>
+            </div>
+          </article>
+
+          <article class="panel step-card">
+            <div class="step-num">4</div>
+            <div class="step-body">
+              <h3>Проведите приёмку и понаблюдайте живой пересчёт ИИ-аналитика</h3>
+              <p>
+                На странице «Белого мускуса» нажмите <b>«Принять товар»</b>. Сначала попробуйте принять
+                <b>100 шт. из заказа на 7 января</b> (обратите внимание на предпросмотр прямо в окне).
+                Затем примите оставшиеся <b>500 шт. из заказа</b> (или <b>600 шт. сверх заказа</b>) и
+                вернитесь в сводку.
+              </p>
+              <div class="step-expect">
+                <b>Что увидите:</b> склад, остаток в пути и риск обновляются мгновенно; старый совет
+                исчезает сразу; без перезагрузки страницы прилетает новый вердикт ИИ-аналитика; после
+                покрытия дефицита оранжевая карточка в сводке исчезает, а в журнале фиксируются все приёмки с источником.
+              </div>
+            </div>
+          </article>
+
+          <article class="panel step-card">
+            <div class="step-num">5</div>
+            <div class="step-body">
+              <h3>Проверьте прозрачность ИИ и сбросьте демо</h3>
+              <p>
+                Откройте <b>«ИИ-аналитик»</b> в верхней шапке: проверьте системный промпт, время и
+                остатки последнего анализа со статусом <b>«Актуален»</b>. Нажмите <b>«Вернуться к аналитике»</b>,
+                а затем — <b>«Сбросить демо»</b> в шапке.
+              </p>
+              <div class="step-expect">
+                <b>Что увидите:</b> после подтверждения остатки вернутся к исходным (120 / 325 / 360 шт.),
+                журнал очистится, а исходный вывод ИИ-аналитика восстановится без нового запроса.
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 7: TECHNICAL ARCHITECTURE -->
+      <section class="block" id="tech">
+        <div class="section-head">
+          <span class="section-num">07 · Техническое устройство</span>
+          <h2>Архитектура, хранение и проверки качества</h2>
+          <p>
+            Приложение спроектировано под работу в одном компактном контейнере (лимит 512 МиБ RAM)
+            без внешних брокеров и отдельной СУБД.
+          </p>
+        </div>
+
+        <div class="panel table-box" style="margin-top: 0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Слой</th>
+                <th>Реализация в проекте</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>Платформа и UI</b></td>
+                <td>Elixir / Phoenix 1.8 + Phoenix LiveView 1.2. Один LiveView обслуживает сводку, карточки товаров и настройки, сохраняя фильтры и контекст при переходах.</td>
+              </tr>
+              <tr>
+                <td><b>Расчёты</b></td>
+                <td>Чистые модули <code>Expim.DemoData</code>, <code>Expim.Sales</code> и <code>Expim.Forecast</code> — единый источник истины для UI, промпта и валидации.</td>
+              </tr>
+              <tr>
+                <td><b>Хранение</b></td>
+                <td>Ecto + SQLite в одном файле на постоянном томе (<code>/data/expim.db</code>). Автомиграции при старте, уникальные ключи операций, транзакционный контроль остатка заказа.</td>
+              </tr>
+              <tr>
+                <td><b>Реалтайм и сессии</b></td>
+                <td>Phoenix PubSub синхронизирует все вкладки по событиям приёмки, этапам анализа и отзыву сессии при выходе.</td>
+              </tr>
+              <tr>
+                <td><b>Безопасность</b></td>
+                <td>Учётные данные, ключ API и <code>SECRET_KEY_BASE</code> задаются только переменными окружения. В релизном образе нет тестового двойника API и заготовленных ответов.</td>
+              </tr>
+              <tr>
+                <td><b>Автотесты и QA</b></td>
+                <td>Полный набор ExUnit-тестов (расчёты, LiveView, оба вида приёмки, валидатор ответов, регрессия запоздалых ответов, миграция старой БД) + отдельный контейнер двойника API для QA-сценариев.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- FOOTER CTA -->
+      <section class="panel footer-cta">
+        <div>
+          <h2>Готовы посмотреть живое приложение?</h2>
+          <p>
+            Вернуться к этому описанию можно в любой момент — кнопка <b>«О решении»</b> всегда закреплена в верхней шапке.
+          </p>
+        </div>
+        <a href="/summary" class="btn">Перейти в EXPIM Control →</a>
+      </section>
+    </main>
+  </body>
+</html>

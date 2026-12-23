@@ -30,6 +30,7 @@ defmodule ExpimWeb.LoginController do
       |> put_session("authenticated", true)
       |> put_session("session_token", token)
       |> put_session("login", login)
+      |> put_session("show_onboarding", true)
       |> redirect(to: "/summary")
     else
       render_login(conn, "Проверьте логин и пароль.", login)
