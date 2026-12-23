@@ -18,10 +18,14 @@ defmodule ExpimWeb.DashboardLive do
         ExpimWeb.Auth.subscribe_session(token)
       end
 
+      onboarding_open =
+        session["show_onboarding"] == true and not ExpimWeb.Auth.onboarding_dismissed?(token)
+
       socket =
         socket
         |> assign(:session_token, token)
         |> assign(base_assigns())
+        |> assign(:onboarding_open, onboarding_open)
         |> load_state()
 
       {:ok, socket}
@@ -194,6 +198,11 @@ defmodule ExpimWeb.DashboardLive do
     end
   end
 
+  def handle_event("dismiss_onboarding", _params, socket) do
+    ExpimWeb.Auth.dismiss_onboarding(socket.assigns.session_token)
+    {:noreply, assign(socket, :onboarding_open, false)}
+  end
+
   def handle_event("logout", _params, socket) do
     ExpimWeb.Auth.revoke_session(socket.assigns.session_token)
     {:noreply, redirect(socket, to: "/logout")}
@@ -337,8 +346,15 @@ defmodule ExpimWeb.DashboardLive do
 
   @impl true
   def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :show_onboarding,
+        assigns.onboarding_open and assigns.live_action == :summary
+      )
+
     ~H"""
-    <.app_header analyst={@analyst} />
+    <.app_header analyst={@analyst} onboarding_open={@show_onboarding} />
 
     <%= case @live_action do %>
       <% :summary -> %>
@@ -349,6 +365,7 @@ defmodule ExpimWeb.DashboardLive do
         <.settings_page snapshot={@snapshot} analyst={@analyst} return_to={@return_to} />
     <% end %>
 
+    <.onboarding_hint :if={@show_onboarding} />
     <.dialogs {assigns} />
     """
   end
@@ -607,6 +624,7 @@ defmodule ExpimWeb.DashboardLive do
       operation_key: Ecto.UUID.generate(),
       reset_error: false,
       checking_id: nil,
+      onboarding_open: false,
       return_to: "/summary",
       current_action: nil,
       current_path: "/summary"

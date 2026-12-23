@@ -25,7 +25,8 @@ defmodule ExpimWeb.Components do
     close: "M6 6l12 12M6 18 18 6",
     back: "M20 12H4m6-6-6 6 6 6",
     down: "m6 9 6 6 6-6",
-    bars: "M4 20V9h3v11H4Zm7 0V4h3v16h-3Zm7 0v-8h3v8h-3Z"
+    bars: "M4 20V9h3v11H4Zm7 0V4h3v16h-3Zm7 0v-8h3v8h-3Z",
+    book: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13ZM8 7h8M8 11h8M8 15h5"
   }
 
   @demo_date ~D[2026-10-28]
@@ -83,8 +84,10 @@ defmodule ExpimWeb.Components do
   end
 
   def app_header(assigns) do
+    assigns = assign_new(assigns, :onboarding_open, fn -> false end)
+
     ~H"""
-    <header class="top">
+    <header class={["top", @onboarding_open && "onboarding-active"]}>
       <div class="shell mast">
         <div class="identity">
           <.link patch="/summary" class="brand" id="brand" aria-label="EXPIM Control, к сводке">
@@ -93,6 +96,15 @@ defmodule ExpimWeb.Components do
           <span class="demo">Демо · 23 декабря 2026</span>
         </div>
         <div class="quick">
+          <a
+            href="/guide"
+            target="_blank"
+            rel="noopener"
+            class={["btn guide-btn", @onboarding_open && "guide-spotlight"]}
+            id="guide"
+          >
+            <.icon name={:book} />О решении
+          </a>
           <button type="button" class="btn ghost" id="help" phx-click="open" phx-value-dialog="help">
             <.icon name={:info} />Как считаем
           </button>
@@ -1288,6 +1300,69 @@ defmodule ExpimWeb.Components do
         </table>
       </div>
     </details>
+    """
+  end
+
+  def onboarding_hint(assigns) do
+    ~H"""
+    <div class="onboarding-layer" id="onboarding-layer" phx-hook="OnboardingPointer">
+      <div
+        class="onboarding-backdrop"
+        phx-click="dismiss_onboarding"
+        aria-hidden="true"
+      >
+      </div>
+      <div
+        class="panel onboarding-card"
+        id="onboarding-hint"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-title"
+      >
+        <span class="onboarding-arrow" aria-hidden="true"></span>
+        <div class="onboarding-head">
+          <span class="onboarding-kicker"><.icon name={:book} />Гид для проверяющего</span>
+          <button
+            type="button"
+            class="x"
+            id="onboarding-close"
+            phx-click="dismiss_onboarding"
+            aria-label="Закрыть подсказку"
+          >
+            <.icon name={:close} />
+          </button>
+        </div>
+        <h2 id="onboarding-title">Описание того, что сделано — по кнопке «О решении» сверху</h2>
+        <p>
+          Откройте подробную презентацию продукта: зачем нужен EXPIM Control, как читать графики,
+          акции и прогноз дефицита, как устроен ИИ-аналитик и что покликать для проверки.
+        </p>
+        <ul class="onboarding-points">
+          <li>Что реализовано в тестовом задании и какую задачу решает</li>
+          <li>Как интерпретировать деньги, скидки и риск до поставки</li>
+          <li>Пошаговый маршрут проверки продукта за 5 минут</li>
+        </ul>
+        <div class="onboarding-actions">
+          <a
+            href="/guide"
+            target="_blank"
+            rel="noopener"
+            class="btn primary"
+            id="onboarding-open"
+          >
+            <.icon name={:book} />Открыть описание
+          </a>
+          <button
+            type="button"
+            class="btn"
+            id="onboarding-dismiss"
+            phx-click="dismiss_onboarding"
+          >
+            Перейти к приложению
+          </button>
+        </div>
+      </div>
+    </div>
     """
   end
 

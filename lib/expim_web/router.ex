@@ -30,6 +30,8 @@ defmodule ExpimWeb.Router do
   scope "/", ExpimWeb do
     pipe_through [:browser, :authenticated]
 
+    get "/guide", GuideController, :show
+
     live_session :authenticated, on_mount: [ExpimWeb.AuthOnMount] do
       live "/summary", DashboardLive, :summary
       live "/products/:id", DashboardLive, :product
