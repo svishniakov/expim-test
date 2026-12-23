@@ -129,50 +129,13 @@ defmodule Expim.Forecast do
         }
       end)
 
-    rows = [
-      %{
-        name: "Ozon",
-        previous: previous_ozon,
-        current: current_ozon,
-        change_units: current_ozon - previous_ozon,
-        change_pct: Format.pct(previous_ozon, current_ozon),
-        avg_previous: previous_ozon_daily,
-        avg_current: current_ozon / 28,
-        typical: ozon_median
-      },
-      %{
-        name: "Wildberries",
-        previous: previous_wb,
-        current: current_wb,
-        change_units: current_wb - previous_wb,
-        change_pct: Format.pct(previous_wb, current_wb),
-        avg_previous: previous_wb_daily,
-        avg_current: current_wb / 28,
-        typical: wb_median
-      },
-      %{
-        name: "Всего",
-        previous: previous_total,
-        current: current_total,
-        change_units: current_total - previous_total,
-        change_pct: Format.pct(previous_total, current_total),
-        avg_previous: previous_total_daily,
-        avg_current: current_total / 28,
-        typical: total_median
-      }
-    ]
-
     %{
-      daily: daily,
-      previous_daily: previous_daily,
       current_ozon: current_ozon,
       current_wb: current_wb,
       current_total: current_total,
       previous_ozon: previous_ozon,
       previous_wb: previous_wb,
       previous_total: previous_total,
-      change_units: current_total - previous_total,
-      change_pct: Format.pct(previous_total, current_total),
       avg_current: current_total / 28,
       avg_previous: previous_total_daily,
       typical_ozon: ozon_median,
@@ -181,30 +144,36 @@ defmodule Expim.Forecast do
       previous_typical_ozon: previous_ozon_median,
       previous_typical_wb: previous_wb_median,
       previous_typical_total: previous_total_median,
-      weekly_dynamics: weekly_dynamics,
-      rows: rows
+      weekly_dynamics: weekly_dynamics
     }
   end
 
-  def readout_day(product, day) when is_integer(day) and day in 0..27 do
-    daily = DemoData.daily_sales(product)
-    current = Enum.at(daily, day)
-    previous = DemoData.previous_daily(product)
+  @doc """
+  Stock and demand on the morning of the first day with a shortage,
+  or `nil` when the stock lasts until the supply.
+  """
+  def shortage_morning(%{deficit: 0}, _stock), do: nil
 
-    %{
-      current_date: Format.short_date(Format.date_from_offset(28 + day)),
-      previous_date: Format.short_date(Format.date_from_offset(day)),
-      current: %{
-        ozon: elem(current, 0),
-        wildberries: elem(current, 1),
-        total: elem(current, 0) + elem(current, 1)
-      },
-      previous: %{
-        ozon: elem(previous, 0),
-        wildberries: elem(previous, 1),
-        total: elem(previous, 0) + elem(previous, 1)
-      }
-    }
+  def shortage_morning(scenario, stock) do
+    %{full_days: full, dec_rate: dec, jan_rate: jan} = scenario
+    consumed = min(full, 9) * dec + max(full - 9, 0) * jan
+    %{stock: stock - consumed, demand: if(full < 9, do: dec, else: jan)}
+  end
+
+  @doc """
+  How many units to buy when `early` units of the ordered batch arrive in time.
+  `early` is raw user input.
+  """
+  def purchase_plan(deficit, transit, unit_cost, early) do
+    case Integer.parse(String.trim(early)) do
+      {value, ""} when value >= 0 and value <= transit ->
+        missing = max(deficit - value, 0)
+
+        {:ok, %{early: value, missing: missing, cost: missing * unit_cost, left: transit - value}}
+
+      _ ->
+        :error
+    end
   end
 
   defp median(values) do

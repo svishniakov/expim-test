@@ -128,17 +128,30 @@ defmodule Expim.Test.FakeApi do
         action_kind = if risk_product, do: "expedite", else: "keep"
 
         basis =
-          if risk_product do
-            "Продажи растут. На складе #{stock} шт. при ожидаемом спросе #{demand} шт. до 07.01 не хватит #{deficit} шт. Под риском #{Format.int(risk)} ₽."
-          else
-            "На складе #{stock} шт. при ожидаемом спросе #{demand} шт. до 07.01 останется #{leftover} шт. Под риском 0 ₽."
+          cond do
+            risk_product ->
+              "Продажи растут. На складе #{stock} шт. при ожидаемом спросе #{demand} шт. до 07.01 не хватит #{deficit} шт. Под риском #{Format.int(risk)} ₽."
+
+            leftover == 0 ->
+              "На складе #{stock} шт. при ожидаемом спросе #{demand} шт. до 07.01 запаса хватает без резерва. Под риском 0 ₽."
+
+            true ->
+              "На складе #{stock} шт. при ожидаемом спросе #{demand} шт. до 07.01 останется #{leftover} шт. Под риском 0 ₽."
           end
 
         action =
-          if risk_product do
-            "Уточнить у поставщика, можно ли получить #{deficit} шт. до начала продаж #{first}."
-          else
-            "Оставить заказ без изменений."
+          cond do
+            risk_product ->
+              "Уточнить у поставщика, можно ли получить #{deficit} шт. до начала продаж #{first}."
+
+            leftover == 0 ->
+              "Следить за продажами и проверять запас."
+
+            transit == 0 ->
+              "Проверять запас по мере продаж."
+
+            true ->
+              "Оставить заказ без изменений."
           end
 
         changes =
@@ -220,6 +233,9 @@ defmodule Expim.Test.FakeApi do
     case mode do
       "correct" ->
         response
+
+      "order_advice" ->
+        advise_completed_order(response, data)
 
       "f15_correct" ->
         f15_correct_response(response, data)
@@ -382,6 +398,22 @@ defmodule Expim.Test.FakeApi do
     products =
       Enum.map(response["products"], fn product ->
         if product["id"] == "white_musk", do: Map.put(product, "basis", basis), else: product
+      end)
+
+    %{response | "products" => products}
+  end
+
+  defp advise_completed_order(response, data) do
+    completed =
+      for product <- data["products"],
+          product["purchases"]["order_in_transit"] == 0,
+          do: product["id"]
+
+    products =
+      Enum.map(response["products"], fn product ->
+        if product["id"] in completed,
+          do: Map.put(product, "action", "Ускорить поставку из заказа."),
+          else: product
       end)
 
     %{response | "products" => products}

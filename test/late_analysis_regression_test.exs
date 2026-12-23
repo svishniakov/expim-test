@@ -41,17 +41,17 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view, html} = live(authed_conn(conn), "/settings")
     assert html =~ "Устарел"
-    assert html =~ "120 шт."
-    refute html =~ "220 шт."
+    assert html =~ "120\u00a0шт."
+    refute html =~ "220\u00a0шт."
 
     wait_until(fn -> Repo.get(Analysis, fresh.id).status == "ready" end, 3_000)
     assert Inventory.snapshot().last_ready_analysis.id == fresh.id
 
     {:ok, _view2, html2} = live(authed_conn(build_conn()), "/settings")
     assert html2 =~ "Актуален"
-    assert html2 =~ "820 шт."
+    assert html2 =~ "820\u00a0шт."
     refute html2 =~ "Устарел"
-    refute html2 =~ "220 шт."
+    refute html2 =~ "220\u00a0шт."
   end
 
   test "late +100 after failed +600 stays hidden and does not return after bootstrap", %{
@@ -77,8 +77,8 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view, html} = live(authed_conn(conn), "/settings")
     assert html =~ "Устарел"
-    assert html =~ "120 шт."
-    refute html =~ "220 шт."
+    assert html =~ "120\u00a0шт."
+    refute html =~ "220\u00a0шт."
 
     Application.put_env(:expim, :analyst_sync, true)
     FakeApi.set_mode(%{"mode" => "error"})
@@ -90,8 +90,8 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view2, html2} = live(authed_conn(build_conn()), "/settings")
     assert html2 =~ "Устарел"
-    assert html2 =~ "120 шт."
-    refute html2 =~ "220 шт."
+    assert html2 =~ "120\u00a0шт."
+    refute html2 =~ "220\u00a0шт."
   end
 
   test "timely +100 remains visible as stale while +600 is pending", %{conn: conn} do
@@ -117,8 +117,8 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view, html} = live(authed_conn(conn), "/settings")
     assert html =~ "Устарел"
-    assert html =~ "220 шт."
-    refute html =~ "120 шт."
+    assert html =~ "220\u00a0шт."
+    refute html =~ "120\u00a0шт."
 
     wait_until(fn -> Repo.get(Analysis, fresh.id).status == "ready" end, 3_000)
     assert Inventory.snapshot().last_ready_analysis.id == fresh.id
@@ -147,7 +147,7 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view, html} = live(authed_conn(build_conn()), "/settings")
     assert html =~ "Готового анализа пока нет"
-    refute html =~ "120 шт."
+    refute html =~ "120\u00a0шт."
 
     requests_before_restore = FakeApi.count()
     assert {:ok, %{analysis: restored, created: false}} = Inventory.restore_demo()
@@ -160,7 +160,7 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view2, html2} = live(authed_conn(build_conn()), "/settings")
     assert html2 =~ "Актуален"
-    assert html2 =~ "120 шт."
+    assert html2 =~ "120\u00a0шт."
   end
 
   test "finish waiting in the DB write queue gets a later completion time", %{conn: conn} do
@@ -205,6 +205,6 @@ defmodule Expim.LateAnalysisRegressionTest do
 
     {:ok, _view, html} = live(authed_conn(conn), "/settings")
     assert html =~ "Готового анализа пока нет"
-    refute html =~ "220 шт."
+    refute html =~ "220\u00a0шт."
   end
 end

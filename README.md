@@ -1,6 +1,16 @@
 # EXPIM Control
 
-EXPIM Control — приложение на Phoenix LiveView 1.8 и LiveView 1.2 для владельца трёх ароматов: сводка продаж и риска, страницы товаров с прогнозом и приёмкой, журнал приёмок, настройки ИИ-аналитика и фоновый анализ через HTTP API модели. Данные хранятся в одном файле SQLite на постоянном томе.
+EXPIM Control — приложение на Phoenix 1.8 и LiveView 1.2 для владельца трёх ароматов. Оно показывает, сколько осталось после продаж, предупреждает о нехватке товара до поставки и записывает приёмки. Выводы и рекомендации готовит ИИ-аналитик: приложение запрашивает их в фоне через HTTP API модели. Данные хранятся в одном файле SQLite на постоянном томе.
+
+## Что умеет приложение
+
+- Сводка за 7, 14 или 30 дней: сумма продаж, затраты и остаток с продаж по сравнению с прошлым равным периодом, расходы по статьям, график по дням в деньгах и штуках.
+- Страница товара: выводы ИИ-аналитика, цена, продажи и заработок по дням, сравнение дня акции с обычным, склад, прогноз до поставки 7 января и расчёт закупки.
+- Приёмка двух видов: партия сверх заказа не меняет остаток в пути, приёмка из январского заказа уменьшает его. Больше остатка из заказа принять нельзя.
+- Ход анализа: ожидание ответа, проверка, готовый вывод. После сбоя связи или отклонённого ответа анализ можно повторить без новой приёмки.
+- «Сбросить демо» возвращает исходные остатки и очищает журнал.
+
+Расчёт закупки ничего не записывает и заказов не оформляет. Цены, затраты и продажи демонстрационные.
 
 ## Запуск релиза
 
@@ -34,23 +44,23 @@ docker run --name expim-app \
 | `EXPIM_API_TIMEOUT_MS` | Общий предел ожидания запроса к модели в миллисекундах, по умолчанию `120000` (120 секунд). Учитывает и пустые строки от сервера. |
 | `EXPIM_TEST_FAULT` | Только для локальной проверки состояний сбоя: `receipt_write` или `restore_write`. В обычной эксплуатации не задаётся. |
 
-Миграции SQLite выполняются автоматически при старте приложения. Для обновления на новом образе сначала остановите старый контейнер, затем запустите новый с тем же томом `/data`: так исключается одновременная работа двух экземпляров с одним файлом SQLite. Категорию тома `/data` должен иметь право записи пользователя контейнера (`nobody`, uid 65534 в образе).
+Миграции SQLite выполняются автоматически при старте приложения. Приёмки из базы прежней версии сохраняются и считаются партиями сверх заказа, а анализ для них готовится заново одним запросом. Для обновления на новом образе сначала остановите старый контейнер, затем запустите новый с тем же томом `/data`: так исключается одновременная работа двух экземпляров с одним файлом SQLite. Категорию тома `/data` должен иметь право записи пользователя контейнера (`nobody`, uid 65534 в образе).
 
 Вход защищён на HTTP-запросах и при подключении LiveView. Выход закрывает все открытые вкладки этой сессии. Состояние (остатки, журнал, готовый анализ) сохраняется при обновлении страницы, повторном входе и перезапуске с тем же томом.
 
 ## Двойник API для QA
 
-Двойник живёт только в цели `check` (каталог `test/`), в релиз не попадает. Он запускается отдельным контейнером из образа `expim-test/check:<ветка>`.
+Двойник живёт только в цели `check` (каталог `test/`), в релиз не попадает. Он запускается отдельным контейнером из образа цели `check`.
 
 ```sh
 # сборка цели check (тесты и двойник внутри)
 DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 \
   docker build --target check --label bb.thread="$BB_THREAD_ID" \
-  -t expim-test/check:my-branch .
+  -t expim-test/check:seller-06db8283-dev .
 
 # запуск двойника в отдельном контейнере
 docker run --name expim-double --label bb.thread="$BB_THREAD_ID" \
-  -p 127.0.0.1:4010:4010 expim-test/check:my-branch \
+  -p 127.0.0.1:4010:4010 expim-test/check:seller-06db8283-dev \
   mix run --no-start test/double/server
 ```
 
@@ -71,6 +81,7 @@ docker run --name expim-double --label bb.thread="$BB_THREAD_ID" \
   - `empty`, `empty_content` — пустой ответ;
   - `truncated`, `incomplete` — обрезанный и неполный JSON;
   - `bad_verdict`, `bad_action_kind`, `bad_number`, `bad_date`, `bad_structured_number` — неверный вердикт, признак действия, число или дата;
+  - `order_advice` — совет ускорить поставку, когда весь заказ уже принят;
   - `substitution` (или `substitution_comment`, `substitution_action`, `substitution_basis`) — верные структурные поля, но подмена в тексте числами и сроком другого сценария; `field=comment|action|basis`, `values=both|qty|date` позволяют подменить оба значения или только одно.
 
 Пример:
@@ -82,23 +93,24 @@ curl -sS "http://127.0.0.1:4010/__requests"
 
 ## Проверки
 
-Обязательные команды выполняются из корня репозитория на чистом дереве (каждая отдельным вызовом):
+Обязательные команды выполняются из корня репозитория на чистом дереве, каждая отдельным вызовом:
 
 ```sh
-DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --target check --label bb.thread=$BB_THREAD_ID -t expim-test/check:$(git branch --show-current | tr '[:upper:]/' '[:lower:]-') .
-DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:$(git branch --show-current | tr '[:upper:]/' '[:lower:]-') mix format --check-formatted
-DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:$(git branch --show-current | tr '[:upper:]/' '[:lower:]-') mix test
-DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --label bb.thread=$BB_THREAD_ID -t expim-test/app:$(git branch --show-current | tr '[:upper:]/' '[:lower:]-') .
+DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --target check --label bb.thread=$BB_THREAD_ID -t expim-test/check:seller-06db8283-dev .
+DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:seller-06db8283-dev mix format --check-formatted
+DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:seller-06db8283-dev mix test
+DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --label bb.thread=$BB_THREAD_ID -t expim-test/app:seller-06db8283-dev .
 ```
 
-Тесты (`test/`) запускают ExUnit с временной SQLite и встроенным двойником API; они покрывают расчёты, граничные приёмки, доступ, LiveView-экраны, все состояния ИИ-аналитика, строгую проверку ответа, восстановление, повторные операции и запоздалые ответы.
+Тесты (`test/`) запускают ExUnit с временной SQLite и встроенным двойником API; они покрывают расчёты, оба вида приёмки, доступ, LiveView-экраны, состояния ИИ-аналитика и повтор после сбоя, проверку ответа, сброс демо, запоздалые ответы и обновление базы прежней версии.
 
 ## Устройство
 
-- `lib/expim/demo_data.ex`, `lib/expim/forecast.ex`, `lib/expim/inventory.ex` — неизменный срез демоданных, чистая функция прогноза, приёмки и восстановление в транзакциях SQLite.
+- `lib/expim/demo_data.ex`, `lib/expim/sales.ex`, `lib/expim/forecast.ex` — демоданные с ценами и акциями, расчёт денег по дням и периодам, прогноз и расчёт закупки.
+- `lib/expim/inventory.ex` — приёмки, повтор анализа и сброс демо в транзакциях SQLite.
 - `lib/expim/analyst*.ex` — системный промпт из одного источника, фоновый запуск, HTTP-клиент с общим пределом времени, проверка JSON и чисел/дат.
 - `lib/expim_web/` — вход, единый LiveView трёх экранов, компоненты и разметка.
 - `priv/repo/migrations/` — таблицы приёмок и анализов; уникальный ключ операции защищает от дублей.
-- `priv/static/` — стили и знак из `storybook/expim.html`, шрифт Inter и лицензия `Inter-LICENSE.txt`.
+- `priv/static/` — стили по образцу `storybook/expim-seller.html`, клиентские обработчики, шрифт Inter и лицензия `Inter-LICENSE.txt`.
 
 Секреты (пароль, ключ API, `SECRET_KEY_BASE`) задаются только окружением. В репозитории, образе релиза и логах их нет. Релиз запускается без Erlang distribution, случайный файл cookie в образ не входит. Выход закрывает вкладки сессии и отзывает её токен. Живая проверка с реальным API модели в этот этап не входит и выполняется отдельно.

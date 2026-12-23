@@ -1,7 +1,7 @@
 defmodule ExpimWeb.SummaryLiveTest do
   use ExpimWeb.ConnCase
 
-  alias Expim.{Analysis, Analyst, Clock, Inventory, Repo}
+  alias Expim.{Analysis, Analyst, Inventory, Receipt, Repo}
   alias Expim.Test.FakeApi
 
   defp prepare_baseline! do
@@ -11,281 +11,216 @@ defmodule ExpimWeb.SummaryLiveTest do
     analysis
   end
 
-  defp insert_pending_analysis do
-    payload = Inventory.build_payload(Inventory.base_stocks())
-
-    Repo.insert!(%Analysis{
-      id: Ecto.UUID.generate(),
-      kind: "baseline",
-      state_key: Inventory.state_key_for([]),
-      stocks_json: Jason.encode!(Inventory.base_stocks()),
-      payload_json: Jason.encode!(payload),
-      status: "pending",
-      requested_at: Clock.now()
-    })
+  defp open(path \\ "/summary") do
+    {:ok, view, _html} = live(authed_conn(build_conn()), path)
+    view
   end
 
-  test "initial summary shows three KPIs, one risk card and empty journal", %{conn: conn} do
-    prepare_baseline!()
-    {:ok, _view, html} = live(authed_conn(conn), "/summary")
-
-    assert html =~ "Сводка"
-    assert html =~ "Демоданные"
-    assert html =~ "На начало 23.12.2026"
-    assert html =~ "2 180 шт."
-    assert html =~ "+16,2%"
-    assert html =~ "1 876 шт."
-    assert html =~ "С 25.11 по 22.12 против 1 876 шт. с 28.10 по 24.11"
-    assert html =~ "900 шт."
-    assert html =~ "1 из 3"
-    assert html =~ "178 500 ₽"
-    assert length(Regex.scan(~r/178 500 ₽/, html)) == 1
-    assert html =~ "Комментарий ИИ-аналитика"
-    assert html =~ "510 из заказанных 600"
-    assert html =~ "Под риском"
-    assert html =~ "1 120 шт."
-    assert html =~ "640 шт."
-    assert html =~ "420 шт."
-    assert html =~ "630 шт."
-    assert html =~ "300 шт."
-    assert html =~ "225 шт."
-    assert html =~ "Приёмок пока нет."
-    refute html =~ "143 500"
-    refute html =~ "может быть платным"
-    refute html =~ "Основание"
-    refute html =~ "Что может измениться"
-    refute html =~ "id=\"receipt\""
-    refute html =~ "Принять на склад"
+  defp text(view, selector) do
+    view
+    |> element(selector)
+    |> render()
+    |> String.replace(~r/<[^>]*>/, " ")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
   end
 
-  test "card and each row open their product and back returns to summary", %{conn: conn} do
+  defp totals(view),
+    do: Enum.map(~w(#total-sales #total-cost #total-keep), &text(view, &1))
+
+  test "thirty days open first and every period shows the reference totals" do
     prepare_baseline!()
-    {:ok, view, _html} = live(authed_conn(conn), "/summary")
+    view = open()
 
-    html = view |> element("a.attention") |> render_click()
-    assert html =~ "К сводке"
-    assert html =~ "Белый мускус"
-    assert html =~ "Есть риск дефицита"
-    assert html =~ "Основание"
-    assert html =~ "Действие"
-    assert html =~ "Что может измениться"
+    assert has_element?(view, ~s(#period-30[aria-pressed="true"]))
+    assert totals(view) == ["3 250 410 ₽", "2 526 510 ₽", "723 900 ₽"]
+    assert text(view, ".totals") =~ "2 409 шт."
+    assert text(view, "#total-before") =~ "642 000 ₽"
 
-    html = view |> element("#home") |> render_click()
-    assert html =~ "Сводка"
-    assert html =~ "Журнал приёмок"
+    view |> element("#period-14") |> render_click()
+    assert totals(view) == ["1 640 720 ₽", "1 287 120 ₽", "353 600 ₽"]
+    assert text(view, ".totals") =~ "1 228 шт."
+    assert text(view, "#total-before") =~ "327 500 ₽"
 
-    html = view |> element("a.product[data-item='black_vanilla']") |> render_click()
-    assert html =~ "Чёрная ваниль"
-    assert html =~ "Риска дефицита нет"
-    assert html =~ "Оставить заказ без изменений."
-    assert html =~ "при ожидаемом спросе 300 шт."
-
-    html = view |> element("#home") |> render_click()
-    assert html =~ "Сводка"
-
-    html = view |> element("a.product[data-item='bergamot']") |> render_click()
-    assert html =~ "Бергамот"
-    assert html =~ "Риска дефицита нет"
-    assert html =~ "Нет полной истории за прошлый сезон. Прогноз по типичному спросу"
-  end
-
-  test "navigation, refresh and relogin do not add requests", %{conn: conn} do
-    prepare_baseline!()
+    view |> element("#period-7") |> render_click()
+    assert totals(view) == ["875 840 ₽", "696 090 ₽", "179 750 ₽"]
+    assert text(view, ".totals") =~ "666 шт."
+    assert text(view, "#total-before") =~ "173 850 ₽"
     assert FakeApi.count() == 0
+  end
 
-    conn = authed_conn(conn)
-    {:ok, view, _html} = live(conn, "/summary")
-    view |> element("a.attention") |> render_click()
+  test "expenses open as purchase and fees with delivery" do
+    prepare_baseline!()
+    view = open()
+
+    view |> element("#breakdown") |> render_click()
+
+    assert text(view, ~s([data-row="buy"])) =~ "2 023 100 ₽"
+    assert text(view, ~s([data-row="fee"])) =~ "503 410 ₽"
+    assert text(view, "#breakdown-dialog") =~ "до налогов и постоянных расходов"
+
+    view |> element("#breakdown-dialog-close") |> render_click()
+    refute has_element?(view, "dialog")
+  end
+
+  test "catalogue keeps three products with prices, results, stock and forecast" do
+    prepare_baseline!()
+    view = open()
+
+    for id <- ~w(white_musk black_vanilla bergamot) do
+      assert has_element?(view, "#row-" <> id)
+    end
+
+    vanilla = ~s(tr[data-item="black_vanilla"])
+    assert text(view, vanilla) =~ "1 290 ₽"
+    assert text(view, vanilla) =~ "1 226,77 ₽"
+    assert text(view, vanilla) =~ "4 акции за 30 дней"
+    assert text(view, vanilla) =~ "325 шт."
+    assert text(view, vanilla) =~ "Хватит"
+
+    view |> element("#period-14") |> render_click()
+    assert text(view, vanilla) =~ "1 196,98 ₽"
+    view |> element("#period-7") |> render_click()
+    assert text(view, vanilla) =~ "1 163,08 ₽"
+
+    assert text(view, "#catalogue-summary") == "На складе 805 шт. · 1 из 3 под риском"
+    assert text(view, ~s(tr[data-item="white_musk"])) =~ "Не хватит 510 шт."
+  end
+
+  test "only the product with a shortage gets an action card" do
+    prepare_baseline!()
+    view = open()
+
+    card = ~s(.action-card[data-item="white_musk"])
+    assert text(view, card) =~ "Получить 510 шт."
+    assert text(view, card) =~ "к утру 25 декабря"
+    assert text(view, card) =~ "178 500 ₽"
+    assert text(view, card) =~ "510 из заказанных 600"
+    refute has_element?(view, ~s(.action-card[data-item="black_vanilla"]))
+    refute has_element?(view, ".enough")
+
+    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "enough")
+    render(view)
+
+    refute has_element?(view, ".action-card")
+    assert text(view, ".enough") =~ "До 7 января товара хватит"
+    assert text(view, ".enough") =~ "720 шт."
+  end
+
+  test "the chart switches units and compares the selected day with the previous one" do
+    prepare_baseline!()
+    view = open()
+
+    compare = text(view, "#compare")
+    assert compare =~ "21 дек 78 шт. 107 720 ₽ 82 470 ₽ 25 250 ₽"
+    assert compare =~ "22 дек 158 шт. 186 920 ₽ 161 670 ₽ 25 250 ₽"
+    assert has_element?(view, ".stack-bars .kept")
+
+    view |> element("#mode-units") |> render_click()
+    assert has_element?(view, ".stack-bars .in-units")
+    refute has_element?(view, ".stack-bars .kept")
+
+    view |> element("#chart-form") |> render_change(%{"day" => "54"})
+    assert text(view, "#compare") =~ "20 дек"
+    assert has_element?(view, ~s(.bar-slot.chosen[data-day="2026-12-21"]))
+
+    view |> element("#chart-form") |> render_change(%{"day" => "99"})
+    assert has_element?(view, ~s(.bar-slot.chosen[data-day="2026-12-21"]))
+  end
+
+  test "the promotion explanation opens vanilla on the same date" do
+    prepare_baseline!()
+    view = open()
+
+    view |> element("#open-day") |> render_click()
+
+    assert_patch(view, "/products/black_vanilla?date=2026-12-22")
+    assert text(view, ".day-nav") =~ "22 декабря"
+  end
+
+  test "cards and rows open the product and back restores the summary with focus" do
+    prepare_baseline!()
+
+    for selector <- ["#attention-white_musk", "#row-white_musk", "#row-bergamot"] do
+      view = open()
+      view |> element("#period-7") |> render_click()
+      view |> element(selector) |> render_click()
+      view |> element("#home") |> render_click()
+
+      assert_patch(view, "/summary")
+      assert has_element?(view, ~s(#period-7[aria-pressed="true"]))
+      "#" <> focused = selector
+      id = if focused =~ "bergamot", do: "row-bergamot", else: "row-white_musk"
+      assert_push_event(view, "focus", %{id: ^id})
+    end
+  end
+
+  test "browsing, periods, days and the purchase calculation send no requests" do
+    prepare_baseline!()
+    view = open()
+
+    view |> element("#period-7") |> render_click()
+    view |> element("#chart-form") |> render_change(%{"day" => "50"})
+    view |> element("#help") |> render_click()
+    view |> element("#help-ok") |> render_click()
+    view |> element("#row-white_musk") |> render_click()
+    view |> element("#calc") |> render_click()
+    view |> element("#early-choice-2") |> render_click()
+    view |> element("#calc-ok") |> render_click()
     view |> element("#settings") |> render_click()
     view |> element("#back") |> render_click()
-    view |> element("#home") |> render_click()
+    open("/products/black_vanilla")
+    open("/settings")
+    open()
+
     assert FakeApi.count() == 0
-
-    {:ok, _view2, _html} = live(authed_conn(build_conn()), "/summary")
-    assert FakeApi.count() == 0
-
-    {:ok, view3, _html} = live(login_conn(build_conn()), "/summary")
-    assert render(view3) =~ "Сводка"
-    assert FakeApi.count() == 0
+    assert Repo.aggregate(Analysis, :count) == 1
+    assert Repo.aggregate(Receipt, :count) == 0
   end
 
-  test "preparing, unconfigured, unavailable and invalid give different explanations", %{
-    conn: conn
-  } do
-    insert_pending_analysis()
-    {:ok, _view, preparing} = live(authed_conn(conn), "/summary")
-    assert preparing =~ "Готовим рекомендации."
-    assert preparing =~ "178 500 ₽"
+  test "help explains the 28 day forecast and the assumed history" do
+    view = open()
+    view |> element("#help") |> render_click()
 
-    Repo.delete_all(Analysis)
-    Application.put_env(:expim, :api_key, nil)
-    Application.put_env(:expim, :analyst_sync, true)
-    assert {:ok, _} = Analyst.bootstrap()
-    {:ok, _view, unconfigured} = live(authed_conn(build_conn()), "/summary")
-    assert unconfigured =~ "ИИ-аналитик не настроен. Расчёты доступны без рекомендаций."
-    assert unconfigured =~ "178 500 ₽"
-
-    Repo.delete_all(Analysis)
-    Application.put_env(:expim, :api_key, "test-api-key")
-    FakeApi.set_mode(%{"mode" => "error"})
-    assert {:ok, _} = Analyst.bootstrap()
-    {:ok, _view, unavailable} = live(authed_conn(build_conn()), "/summary")
-    assert unavailable =~ "ИИ-аналитик недоступен. Расчёты доступны без рекомендаций."
-    assert unavailable =~ "178 500 ₽"
-
-    Repo.delete_all(Analysis)
-    FakeApi.set_mode(%{"mode" => "bad_verdict"})
-    assert {:ok, _} = Analyst.bootstrap()
-    {:ok, _view, invalid} = live(authed_conn(build_conn()), "/summary")
-    assert invalid =~ "Не удалось подтвердить рекомендации по данным. Показываем только расчёты."
-    assert invalid =~ "178 500 ₽"
+    help = text(view, "#help-dialog")
+    assert help =~ "28 дням с 25.11 по 22.12"
+    assert help =~ "за 24–27 октября приняты равными продажам 28 октября"
   end
 
-  test "receipt 600 updates summary, removes cards and shows one journal entry", %{conn: conn} do
+  test "reset keeps data on cancel and failure and restores it on confirmation" do
     prepare_baseline!()
-    assert {:ok, %{receipt: receipt}} = Inventory.create_receipt("white_musk", 600, "summary-600")
-
-    receipt
-    |> Ecto.Changeset.change(inserted_at: ~U[2026-12-23 21:30:00.000000Z])
-    |> Repo.update!()
-
+    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "reset", "order")
     FakeApi.reset()
-
-    {:ok, _view, html} = live(authed_conn(conn), "/summary")
-    assert html =~ "1 500 шт."
-    assert html =~ "0 из 3"
-    assert html =~ "2 180 шт."
-    refute html =~ "class=\"panel attention\""
-    refute html =~ "Под риском"
-    refute html =~ "178 500"
-    assert html =~ "Дата и время"
-    assert html =~ "Белый мускус"
-    assert html =~ "+600 шт."
-    assert html =~ "На начало 23.12.2026"
-    assert html =~ "24.12.2026, 00:30"
-    refute html =~ "23.12.2026,"
-    assert html =~ "Принято, шт."
-  end
-
-  test "receipt 100 keeps one card with updated 143 500 sum and comment", %{conn: conn} do
-    prepare_baseline!()
-
-    assert {:ok, %{analysis: analysis}} =
-             Inventory.create_receipt("white_musk", 100, "summary-100")
-
-    assert analysis.status == "ready"
-    FakeApi.reset()
-
-    {:ok, _view, html} = live(authed_conn(conn), "/summary")
-    assert html =~ "1 000 шт."
-    assert html =~ "1 из 3"
-    assert html =~ "143 500 ₽"
-    assert html =~ "Комментарий ИИ-аналитика"
-    assert html =~ "410 из заказанных 600"
-    refute html =~ "178 500"
-    assert html =~ "+100 шт."
-  end
-
-  test "reset dialog cancel, failure and confirmation behave as required", %{conn: conn} do
-    prepare_baseline!()
-    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "reset-ui")
-    FakeApi.reset()
-    {:ok, view, _html} = live(authed_conn(conn), "/summary")
-
-    html = view |> element("#restore") |> render_click()
-    assert html =~ "Восстановить демоданные?"
-    assert html =~ "Остатки вернутся к исходным значениям. Журнал внеплановых приёмок очистится."
-    assert html =~ ~s(phx-hook="ResetDialog")
-    refute html =~ ~s(class="shade")
-    html = view |> element("#cancel-reset") |> render_click()
-    refute html =~ "id=\"reset-dialog\""
-    assert html =~ "1 500 шт."
-    assert html =~ "+600 шт."
+    view = open("/products/white_musk")
 
     view |> element("#restore") |> render_click()
+    assert text(view, "#reset-dialog") =~ "Восстановить демоданные?"
+    refute text(view, "#reset-dialog") =~ "прототип"
+    view |> element("#cancel-reset") |> render_click()
+    assert Repo.aggregate(Receipt, :count) == 1
+
     Application.put_env(:expim, :fault_mode, "restore_write")
-    html = view |> element("#confirm-reset") |> render_click()
-    assert html =~ "Демоданные не изменились. Попробуйте ещё раз."
-    assert html =~ "1 500 шт."
-    assert html =~ "+600 шт."
+    view |> element("#restore") |> render_click()
+    view |> element("#confirm-reset") |> render_click()
+
+    assert text(view, "#reset-dialog") =~
+             "Демоданные не изменились. Попробуйте ещё раз."
+
+    assert Repo.aggregate(Receipt, :count) == 1
 
     Application.put_env(:expim, :fault_mode, nil)
-    html = view |> element("#confirm-reset") |> render_click()
-    refute html =~ "id=\"reset-dialog\""
-    assert html =~ "900 шт."
-    assert html =~ "178 500 ₽"
-    assert html =~ "1 из 3"
-    assert html =~ "Приёмок пока нет."
+    view |> element("#confirm-reset") |> render_click()
+
+    assert_patch(view, "/summary")
+    refute has_element?(view, "dialog")
+    assert text(view, "#catalogue-summary") =~ "На складе 805 шт."
+    assert text(view, "#journal") =~ "Пока нет новых приёмок."
     assert FakeApi.count() == 0
-  end
 
-  test "restore with changed demo facts hides old advice and launches one new request", %{
-    conn: conn
-  } do
-    prepare_baseline!()
-    baseline = Repo.one(Analysis)
+    snapshot = Inventory.snapshot()
+    assert snapshot.status == :ready
 
-    old_result =
-      ["white_musk", "black_vanilla", "bergamot"]
-      |> Map.new(fn id ->
-        {id,
-         %{
-           "verdict" => "Есть риск дефицита",
-           "summary_comment" => "СТАРЫЙ СОВЕТ",
-           "basis" => "СТАРЫЙ СОВЕТ",
-           "action" => "СТАРЫЙ СОВЕТ",
-           "changes" => "СТАРЫЙ СОВЕТ"
-         }}
-      end)
-
-    baseline
-    |> Ecto.Changeset.change(
-      state_key: "old-demo-facts",
-      result_json: Jason.encode!(old_result),
-      completed_at: DateTime.add(Clock.now(), -3600, :second)
-    )
-    |> Repo.update!()
-
-    {:ok, view, html} = live(authed_conn(conn), "/summary")
-    refute html =~ "СТАРЫЙ СОВЕТ"
-    assert html =~ "Обновляем рекомендацию."
-
-    Application.put_env(:expim, :analyst_sync, true)
-    FakeApi.reset()
-    view |> element("#restore") |> render_click()
-    html = view |> element("#confirm-reset") |> render_click()
-    refute html =~ "СТАРЫЙ СОВЕТ"
-    assert html =~ "510 из заказанных 600"
-    assert FakeApi.count() == 1
-  end
-
-  test "settings opened from summary return to summary", %{conn: conn} do
-    prepare_baseline!()
-    {:ok, view, _html} = live(authed_conn(conn), "/summary")
-
-    settings = view |> element("#settings") |> render_click()
-    assert settings =~ "Настройки ИИ-аналитика"
-    assert settings =~ "Вернуться к аналитике"
-
-    summary = view |> element("#back") |> render_click()
-    assert summary =~ "Сводка"
-    assert summary =~ "Журнал приёмок"
-    assert summary =~ "1 876 шт."
-  end
-
-  test "receipt result survives page reload and repeated login", %{conn: conn} do
-    prepare_baseline!()
-    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "reload-op")
-    FakeApi.reset()
-
-    {:ok, _view, summary} = live(authed_conn(conn), "/summary")
-    assert summary =~ "1 500 шт."
-    assert summary =~ "+600 шт."
-    assert summary =~ "0 из 3"
-
-    {:ok, _view, after_login} = live(login_conn(build_conn()), "/summary")
-    assert after_login =~ "1 500 шт."
-    assert after_login =~ "+600 шт."
-    assert FakeApi.count() == 0
+    assert Enum.map(snapshot.products, &{&1.stock, &1.transit}) ==
+             [{120, 600}, {325, 300}, {360, 225}]
   end
 end

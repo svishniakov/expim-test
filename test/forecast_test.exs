@@ -5,12 +5,11 @@ defmodule Expim.ForecastTest do
 
   test "base stocks explain the morning 23.12 balance" do
     stocks = Inventory.base_stocks()
-    assert stocks == %{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360}
+    assert stocks == %{"white_musk" => 120, "black_vanilla" => 325, "bergamot" => 360}
   end
 
   test "white musk sales and marketplace totals match design" do
-    product = DemoData.product("white_musk")
-    stats = Forecast.stats(product)
+    stats = Forecast.stats(DemoData.product("white_musk"))
 
     assert stats.current_total == 1120
     assert stats.previous_total == 896
@@ -18,39 +17,24 @@ defmodule Expim.ForecastTest do
     assert stats.current_wb == 336
     assert stats.previous_ozon == 616
     assert stats.previous_wb == 280
-    assert stats.change_pct == "+25%"
     assert stats.typical_total == 40
     assert stats.typical_ozon == 28
     assert stats.typical_wb == 12
-
-    assert [ozon, wb, total] = stats.rows
-    assert {ozon.previous, ozon.current} == {616, 784}
-    assert {ozon.change_units, ozon.change_pct} == {168, "+27,3%"}
-    assert {Format.num(ozon.avg_previous), Format.num(ozon.avg_current)} == {"22", "28"}
-    assert {wb.previous, wb.current} == {280, 336}
-    assert {wb.change_units, wb.change_pct} == {56, "+20%"}
-    assert {Format.num(wb.avg_previous), Format.num(wb.avg_current)} == {"10", "12"}
-    assert {total.previous, total.current} == {896, 1120}
-    assert {total.change_units, total.change_pct} == {224, "+25%"}
-    assert {Format.num(total.avg_previous), Format.num(total.avg_current)} == {"32", "40"}
-    assert length(stats.daily) == 28
   end
 
-  test "vanilla has a one-day promo and no forecast risk" do
+  test "vanilla keeps the forecast on the usual day despite promotions" do
     product = DemoData.product("black_vanilla")
     stats = Forecast.stats(product)
-    selected = Forecast.selected(product, 420)
+    selected = Forecast.selected(product, 325)
 
-    assert stats.current_total == 640
+    assert stats.current_total == 735
     assert stats.previous_total == 560
-    assert stats.change_pct == "+14,3%"
-    assert Format.num(stats.avg_current) == "22,86"
     assert stats.typical_total == 20
-    assert Enum.at(stats.daily, 27) == {60, 40}
+    assert List.last(DemoData.daily_sales(product)) == {60, 40}
 
     assert selected.demand == 300
     assert selected.deficit == 0
-    assert selected.leftover == 120
+    assert selected.leftover == 25
     assert selected.risk == 0
     assert selected.first_shortage == nil
   end
@@ -62,7 +46,6 @@ defmodule Expim.ForecastTest do
 
     assert stats.current_total == 420
     assert stats.previous_total == 420
-    assert stats.change_pct == "0%"
     assert stats.typical_total == 15
     assert selected.label == "Типичный спрос"
     assert selected.demand == 225
@@ -104,35 +87,40 @@ defmodule Expim.ForecastTest do
     assert {selected.deficit, selected.risk, selected.first_shortage} == {410, 143_500, "27.12"}
   end
 
-  test "day readout matches graph data" do
-    white = DemoData.product("white_musk")
-    reading = Forecast.readout_day(white, 27)
+  test "shortage morning shows stock and demand of the first short day" do
+    product = DemoData.product("white_musk")
+    selected = Forecast.selected(product, 120)
 
-    assert reading.current_date == "22.12"
-    assert reading.previous_date == "24.11"
-    assert reading.current == %{ozon: 31, wildberries: 12, total: 43}
-    assert reading.previous == %{ozon: 22, wildberries: 10, total: 32}
+    assert Forecast.shortage_morning(selected, 120) == %{stock: 20, demand: 50}
+    assert Forecast.shortage_morning(Forecast.selected(product, 630), 630) == nil
+  end
 
-    day_zero = Forecast.readout_day(white, 0)
-    assert day_zero.current == %{ozon: 25, wildberries: 12, total: 37}
-    assert day_zero.previous == %{ozon: 22, wildberries: 10, total: 32}
+  test "purchase plan counts only the units the order does not bring in time" do
+    plan = &Forecast.purchase_plan(510, 600, 900, &1)
 
-    vanilla = DemoData.product("black_vanilla")
-    sale = Forecast.readout_day(vanilla, 27)
-    assert sale.current == %{ozon: 60, wildberries: 40, total: 100}
-    assert sale.previous == %{ozon: 12, wildberries: 8, total: 20}
+    assert plan.("0") == {:ok, %{early: 0, missing: 510, cost: 459_000, left: 600}}
+    assert plan.("255") == {:ok, %{early: 255, missing: 255, cost: 229_500, left: 345}}
+    assert plan.(" 510 ") == {:ok, %{early: 510, missing: 0, cost: 0, left: 90}}
+    assert plan.("600") == {:ok, %{early: 600, missing: 0, cost: 0, left: 0}}
+
+    for invalid <- ["", "1,5", "1.5", "-1", "601", "abc", "10 шт."] do
+      assert plan.(invalid) == :error, "expected an error for #{inspect(invalid)}"
+    end
   end
 
   test "russian formatting helpers" do
     assert Format.int(178_500) == "178 500"
     assert Format.num(22.857142) == "22,86"
-    assert Format.num(13.714285) == "13,71"
     assert Format.num(16.2) == "16,2"
     assert Format.pct(1876, 2180) == "+16,2%"
-    assert Format.duration(3) == "3 дня"
-    assert Format.duration(18) == "18 дней"
-    assert Format.duration(5.5) == "5,5 дня"
-    assert Format.duration(21) == "21 день"
+    assert Format.rub(1163.0769) == "1\u00a0163,08\u00a0₽"
+    assert Format.qty(1228) == "1\u00a0228\u00a0шт."
+    assert Format.day_month(55) == "22 декабря"
+    assert Format.day_month_short(55) == "22 дек"
+    assert Format.day_range(26, 55) == "23 ноября – 22 декабря"
+
+    assert Enum.map([1, 2, 5, 11, 21], &Format.plural(&1, "акция", "акции", "акций")) ==
+             ["акция", "акции", "акций", "акций", "акция"]
   end
 
   test "stats include previous typical day and weekly dynamics for every product" do
@@ -151,11 +139,11 @@ defmodule Expim.ForecastTest do
     assert Enum.map(white.weekly_dynamics, & &1.wildberries) == [84, 84, 84, 84]
     assert Enum.sum(Enum.map(white.weekly_dynamics, & &1.total)) == 1120
 
-    assert Enum.map(vanilla.weekly_dynamics, & &1.total) == [140, 140, 140, 220]
-    assert Enum.map(vanilla.weekly_dynamics, & &1.ozon) == [84, 84, 84, 132]
-    assert Enum.map(vanilla.weekly_dynamics, & &1.wildberries) == [56, 56, 56, 88]
-    assert Enum.sum(Enum.map(vanilla.weekly_dynamics, & &1.total)) == 640
-    assert Enum.at(vanilla.weekly_dynamics, 3).avg_daily == 220 / 7
+    assert Enum.map(vanilla.weekly_dynamics, & &1.total) == [165, 140, 170, 260]
+    assert Enum.map(vanilla.weekly_dynamics, & &1.ozon) == [99, 84, 102, 156]
+    assert Enum.map(vanilla.weekly_dynamics, & &1.wildberries) == [66, 56, 68, 104]
+    assert Enum.sum(Enum.map(vanilla.weekly_dynamics, & &1.total)) == 735
+    assert Enum.at(vanilla.weekly_dynamics, 3).avg_daily == 260 / 7
 
     assert Enum.map(bergamot.weekly_dynamics, & &1.total) == [105, 105, 105, 105]
     assert Enum.map(bergamot.weekly_dynamics, & &1.avg_daily) == [15.0, 15.0, 15.0, 15.0]
