@@ -461,4 +461,55 @@ defmodule Expim.AnalystValidatorTest do
       assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for: #{text}"
     end
   end
+
+  test "transit quantity is accepted near demand and forecast words at any stock" do
+    for {stock, basis} <- [
+          {120,
+           "На складе 120 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 25.12 не хватит 510 шт."},
+          {220,
+           "На складе 220 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 27.12 не хватит 410 шт."},
+          {720,
+           "На складе 720 шт. При спросе 630 партия 600 шт. придёт только 07.01, остаток 90 шт."}
+        ] do
+      {payload, response} =
+        response_for(%{"white_musk" => stock, "black_vanilla" => 420, "bergamot" => 360})
+
+      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", basis))
+      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for #{basis}"
+    end
+
+    for stock <- [120, 220, 720] do
+      {payload, response} =
+        response_for(%{"white_musk" => stock, "black_vanilla" => 420, "bergamot" => 360})
+
+      mutated =
+        update_product(response, "white_musk", fn product ->
+          Map.put(product, "basis", "Спрос вырос, партия 600 шт. придёт 07.01.")
+        end)
+
+      assert {:ok, _} = Validator.validate(mutated, payload),
+             "expected acceptance for stock #{stock}"
+    end
+
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    comment =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "summary_comment", "По прогнозу 410 из 600 шт. нужны до 27.12.")
+      end)
+
+    assert {:ok, _} = Validator.validate(comment, payload)
+
+    substituted =
+      update_product(response, "white_musk", fn product ->
+        Map.put(
+          product,
+          "basis",
+          "На складе 220 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 28.12 не хватит 380 шт."
+        )
+      end)
+
+    assert {:error, _} = Validator.validate(substituted, payload)
+  end
 end

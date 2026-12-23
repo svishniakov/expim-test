@@ -238,4 +238,34 @@ defmodule Expim.AnalystFlowTest do
     assert FakeApi.count() == 1
     assert Inventory.snapshot().current_analysis.id == fresh.id
   end
+
+  test "transit quantity near demand and forecast words passes through the HTTP double at 120, 220 and 720" do
+    sync!()
+    FakeApi.reset()
+    FakeApi.set_mode(%{"mode" => "f15_correct"})
+
+    assert {:ok, %{analysis: baseline}} = Analyst.bootstrap()
+    assert baseline.status == "ready"
+
+    assert Inventory.result_for(Inventory.snapshot(), "white_musk")["basis"] ==
+             "На складе 120 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 25.12 не хватит 510 шт."
+
+    assert {:ok, %{analysis: analysis_220}} =
+             Inventory.create_receipt("white_musk", 100, "f15-100")
+
+    assert analysis_220.status == "ready"
+
+    assert Inventory.result_for(Inventory.snapshot(), "white_musk")["basis"] ==
+             "На складе 220 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 27.12 не хватит 410 шт."
+
+    assert {:ok, %{created: false}} = Inventory.restore_demo()
+
+    assert {:ok, %{analysis: analysis_720}} =
+             Inventory.create_receipt("white_musk", 600, "f15-600")
+
+    assert analysis_720.status == "ready"
+
+    assert Inventory.result_for(Inventory.snapshot(), "white_musk")["basis"] ==
+             "На складе 720 шт. При спросе 630 партия 600 шт. придёт только 07.01, остаток 90 шт."
+  end
 end
