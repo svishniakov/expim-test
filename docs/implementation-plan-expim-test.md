@@ -1,6 +1,6 @@
 # Plan-000: EXPIM Control на Phoenix LiveView с фоновым ИИ-аналитиком
 
-Статус: черновик
+Статус: утверждён
 Based on: [PRD-000](prd/prd-000-expim-test.md), [Дизайн PRD-000](design/expim-test.md)
 
 ## 1. Результат
