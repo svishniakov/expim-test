@@ -276,7 +276,10 @@ defmodule Expim.AnalystValidatorTest do
           "Запросите досрочную поставку.",
           "Сдвиньте срок поставки.",
           "Не стоит откладывать перенос поставки.",
-          "Не нужно ждать, ускорьте поставку."
+          "Не нужно ждать, ускорьте поставку.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку.",
+          "Узнайте о ранней поставке."
         ] do
       assert_only_vanilla_rejected(
         put(response, "black_vanilla", "action", text),
@@ -294,7 +297,12 @@ defmodule Expim.AnalystValidatorTest do
           "Не переносите поставку.",
           "Оставьте заказ без изменений.",
           "Если спрос ускорится, проверьте запас раньше.",
-          "Чтобы ускорить продажи, следите за спросом."
+          "Чтобы ускорить продажи, следите за спросом.",
+          "Ранняя поставка не нужна.",
+          "Уточнять раннюю доставку не нужно.",
+          "Не уточняйте раннюю поставку.",
+          "Ранняя доставка не потребуется.",
+          "Запаса хватит без ранней поставки."
         ] do
       assert {:ok, %{"black_vanilla" => _}, []} =
                Validator.validate(
@@ -308,8 +316,14 @@ defmodule Expim.AnalystValidatorTest do
     changes = put(response, "black_vanilla", "changes", "Если спрос вырастет, ускорьте поставку.")
     assert {:ok, %{"black_vanilla" => _}, []} = Validator.validate(changes, payload, @ids)
 
-    expedite = put(response, "white_musk", "action", "Ускорьте часть партии, уточнив срок.")
-    assert {:ok, %{"white_musk" => _}, []} = Validator.validate(expedite, payload, @ids)
+    for text <- [
+          "Ускорьте часть партии, уточнив срок.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку."
+        ] do
+      expedite = put(response, "white_musk", "action", text)
+      assert {:ok, %{"white_musk" => _}, []} = Validator.validate(expedite, payload, @ids)
+    end
   end
 
   test "a received order cannot be expedited, moved or kept" do
@@ -324,7 +338,9 @@ defmodule Expim.AnalystValidatorTest do
           "Сохраните поставку.",
           "Заказ оставить как есть.",
           "Поставку провести без изменений.",
-          "Не меняйте заказ."
+          "Не меняйте заказ.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку."
         ],
         field <- ["action", "changes"] do
       assert accepted_and_rejected(put(response, "white_musk", field, text), payload) ==
@@ -342,7 +358,9 @@ defmodule Expim.AnalystValidatorTest do
           "Проверьте остаток приблизительно к сроку поставки.",
           "Решение изменится, если сдвинется спрос.",
           "Получить партию раньше уже не получится.",
-          "Если спрос ускорится, проверьте остаток."
+          "Если спрос ускорится, проверьте остаток.",
+          "Ранняя поставка не нужна.",
+          "Уточнять раннюю доставку не нужно."
         ],
         field <- ["action", "changes"] do
       assert {:ok, %{"white_musk" => _}, []} =

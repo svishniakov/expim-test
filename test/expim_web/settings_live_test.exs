@@ -28,12 +28,13 @@ defmodule ExpimWeb.SettingsLiveTest do
     assert html =~ Plug.HTML.html_escape(Analyst.system_prompt())
     assert html =~ "Роль"
     assert html =~ "ИИ-аналитик"
-    assert html =~ "Приоритеты"
+    assert html =~ "Что проверяет ИИ-аналитик"
 
     assert html =~
-             String.trim(
-               "Сначала ближайшая нехватка товара и маржа под риском. Затем лишний запас и неопределённость прогноза."
-             )
+             "По каждому товару: хватит ли запаса до поставки, что влияет на спрос и что делать с заказом."
+
+    refute html =~ "лишний запас"
+    refute html =~ "неопределённость прогноза"
 
     assert html =~ "Что получает ИИ-аналитик"
     assert html =~ "По каждому аромату передаём средние продажи в день за два периода"
