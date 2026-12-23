@@ -1,0 +1,17 @@
+# Standalone fake API double for QA.
+# Run from the check image with:
+#   mix run --no-start test/double/server
+# Environment: PORT (default 4010), BIND_IP (default 0.0.0.0)
+
+port = String.to_integer(System.get_env("PORT") || "4010")
+
+bind_ip =
+  case System.get_env("BIND_IP") || "0.0.0.0" do
+    "0.0.0.0" -> {0, 0, 0, 0}
+    "127.0.0.1" -> {127, 0, 0, 1}
+    _ -> {0, 0, 0, 0}
+  end
+
+{:ok, _pid} = Expim.Test.FakeApiServer.start(port, bind_ip)
+IO.puts("EXPIM fake API listening on #{:inet.ntoa(bind_ip)}:#{port}")
+Process.sleep(:infinity)
