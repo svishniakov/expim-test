@@ -563,4 +563,46 @@ defmodule Expim.AnalystValidatorTest do
 
     assert {:ok, _} = Validator.validate(basis, payload)
   end
+
+  test "boundary dates cannot replace the shortage date while period boundaries stay valid" do
+    {payload_360, response_360} =
+      response_for(%{"white_musk" => 360, "black_vanilla" => 420, "bergamot" => 360})
+
+    for text <- ["С 1 января не хватит 270 шт.", "Первая нехватка 1 января."] do
+      mutated = update_product(response_360, "white_musk", &Map.put(&1, "basis", text))
+      assert {:error, :bad_fact} = Validator.validate(mutated, payload_360)
+
+      assert {:error,
+              %{
+                stage: :validation,
+                code: :other_scenario_fact,
+                field: :basis,
+                product_id: "white_musk"
+              }} = Validator.validate_detailed(mutated, payload_360)
+    end
+
+    correct_360 =
+      update_product(response_360, "white_musk", fn product ->
+        Map.put(product, "basis", "Дефицит 270 шт., первая нехватка 30.12.")
+      end)
+
+    assert {:ok, _} = Validator.validate(correct_360, payload_360)
+
+    {payload_320, response_320} =
+      response_for(%{"white_musk" => 320, "black_vanilla" => 420, "bergamot" => 360})
+
+    boundary_320 =
+      update_product(response_320, "white_musk", fn product ->
+        Map.put(product, "basis", "Прогноз до 31.12 — 50 шт. в день.")
+      end)
+
+    assert {:ok, _} = Validator.validate(boundary_320, payload_320)
+
+    wrong_320 =
+      update_product(response_320, "white_musk", fn product ->
+        Map.put(product, "basis", "Первая нехватка 31.12.")
+      end)
+
+    assert {:error, :bad_fact} = Validator.validate(wrong_320, payload_320)
+  end
 end

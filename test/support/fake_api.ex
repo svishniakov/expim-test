@@ -224,6 +224,33 @@ defmodule Expim.Test.FakeApi do
       "f15_correct" ->
         f15_correct_response(response, data)
 
+      "missing_basis" ->
+        mutate_white_field(response, "basis", :missing)
+
+      "empty_basis" ->
+        mutate_white_field(response, "basis", :empty)
+
+      "wrong_type_basis" ->
+        mutate_white_field(response, "basis", :wrong_type)
+
+      "missing_action" ->
+        mutate_white_field(response, "action", :missing)
+
+      "empty_action" ->
+        mutate_white_field(response, "action", :empty)
+
+      "wrong_type_action" ->
+        mutate_white_field(response, "action", :wrong_type)
+
+      "missing_changes" ->
+        mutate_white_field(response, "changes", :missing)
+
+      "empty_changes" ->
+        mutate_white_field(response, "changes", :empty)
+
+      "wrong_type_changes" ->
+        mutate_white_field(response, "changes", :wrong_type)
+
       "incomplete" ->
         %{response | "products" => Enum.drop(response["products"], 1)}
 
@@ -316,6 +343,23 @@ defmodule Expim.Test.FakeApi do
       end
 
     %{response | "products" => List.replace_at(response["products"], risk_index, updated)}
+  end
+
+  defp mutate_white_field(response, field, action) do
+    products =
+      Enum.map(response["products"], fn product ->
+        if product["id"] == "white_musk" do
+          case action do
+            :missing -> Map.delete(product, field)
+            :empty -> Map.put(product, field, "")
+            :wrong_type -> Map.put(product, field, 123)
+          end
+        else
+          product
+        end
+      end)
+
+    %{response | "products" => products}
   end
 
   defp f15_correct_response(response, data) do
