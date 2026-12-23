@@ -24,7 +24,7 @@ defmodule Expim.InventoryTest do
     assert snapshot.status == :ready
     assert snapshot.current_analysis.id == analysis.id
     assert Inventory.result_for(snapshot, "white_musk")["verdict"] == "Есть риск дефицита"
-    assert Inventory.result_for(snapshot, "white_musk")["summary_comment"] =~ "510"
+    assert Inventory.result_for(snapshot, "white_musk")["summary_comment"] =~ "раннюю поставку"
     assert Inventory.result_for(snapshot, "black_vanilla")["verdict"] == "Риска дефицита нет"
 
     assert {:ok, %{created: false, analysis: same}} = Analyst.bootstrap()
@@ -53,8 +53,7 @@ defmodule Expim.InventoryTest do
 
     result = Inventory.result_for(snapshot, "white_musk")
     assert result["verdict"] == "Риска дефицита нет"
-    assert result["leftover"] == 90
-    assert result["risk"] == 0
+    assert result["action_kind"] == "keep"
     assert FakeApi.count() == 2
   end
 
@@ -74,9 +73,8 @@ defmodule Expim.InventoryTest do
     assert snapshot.totals.at_risk_count == 1
     result = Inventory.result_for(snapshot, "white_musk")
     assert result["verdict"] == "Есть риск дефицита"
-    assert result["deficit"] == 410
-    assert result["summary_comment"] =~ "410"
-    assert result["summary_comment"] =~ "27.12"
+    assert result["action_kind"] == "expedite"
+    assert result["summary_comment"] =~ "раннюю поставку"
   end
 
   test "duplicate operation key returns previous result without new record or request" do
@@ -152,7 +150,7 @@ defmodule Expim.InventoryTest do
     assert snapshot.totals.at_risk_count == 1
     assert snapshot.receipts == []
     assert snapshot.status == :ready
-    assert Inventory.result_for(snapshot, "white_musk")["deficit"] == 510
+    assert Inventory.result_for(snapshot, "white_musk")["action_kind"] == "expedite"
   end
 
   test "restore failure changes nothing" do
@@ -219,7 +217,7 @@ defmodule Expim.InventoryTest do
     assert snapshot.current_analysis.id == analysis.id
     result = Inventory.result_for(snapshot, "white_musk")
     refute result["summary_comment"] == "СТАРЫЙ СОВЕТ"
-    assert result["summary_comment"] =~ "510"
+    assert result["summary_comment"] =~ "раннюю поставку"
     assert snapshot.last_ready_analysis.id == analysis.id
   end
 
@@ -303,7 +301,7 @@ defmodule Expim.InventoryTest do
     assert fresh.id != pending.id
     assert Repo.get(Analysis, pending.id).status == "interrupted"
     assert FakeApi.count() == 1
-    assert Inventory.result_for(Inventory.snapshot(), "white_musk")["leftover"] == 90
+    assert Inventory.result_for(Inventory.snapshot(), "white_musk")["action_kind"] == "keep"
   end
 
   test "demo fingerprint covers promo day sales and payload reflects them" do

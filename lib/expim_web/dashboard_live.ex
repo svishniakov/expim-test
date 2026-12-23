@@ -376,14 +376,14 @@ defmodule ExpimWeb.DashboardLive do
         <.attention
           :for={product <- Enum.filter(@snapshot.products, & &1.at_risk)}
           product={product}
-          analyst={@analyst}
-          advice={advice(@snapshot, product.id, "summary_comment")}
+          analyst={product_analyst(@analyst, product.id)}
+          missing={missing_products(@snapshot, product.id)}
         />
         <.enough
           :if={@snapshot.totals.at_risk_count == 0}
           products={@snapshot.products}
-          analyst={@analyst}
-          advice={advice(@snapshot, last_accepted(@snapshot), "action")}
+          analyst={product_analyst(@analyst, last_received(@snapshot))}
+          missing={missing_products(@snapshot, last_received(@snapshot))}
         />
       </div>
       <.catalogue products={@snapshot.products} totals={@snapshot.totals} period={@period} />
@@ -418,8 +418,7 @@ defmodule ExpimWeb.DashboardLive do
       </div>
       <.analyst_card
         product={@product}
-        analyst={@analyst}
-        verdict={Inventory.result_for(@snapshot, @product.id)}
+        analyst={product_analyst(@analyst, @product.id)}
         latest_receipt={@snapshot.latest_receipt}
       />
       <.price_history product={@product} period={@period} day={@day} />
@@ -464,16 +463,25 @@ defmodule ExpimWeb.DashboardLive do
             <h2>Ход анализа</h2>
             <div role="status">
               <div class="ai-job">
-                <b>{@analyst.receipt_product || "Все три товара"}</b>
+                <b>{(!@analyst.partial? && @analyst.receipt_product) || "Все три товара"}</b>
                 <span>
                   <.analyst_mark phase={@analyst.phase} />
-                  <%= if @analyst.phase == :ready do %>
-                    Готово · {Expim.Clock.format_datetime(@analyst.completed_at)} МСК
-                  <% else %>
-                    {@analyst.headline}
+                  <%= cond do %>
+                    <% @analyst.partial? -> %>
+                      Выводы готовы по {map_size(@analyst.results)} из {length(@snapshot.products)} товаров
+                    <% @analyst.phase == :ready -> %>
+                      Готово · {Expim.Clock.format_datetime(@analyst.completed_at)} МСК
+                    <% true -> %>
+                      {@analyst.headline}
                   <% end %>
                 </span>
               </div>
+              <.product_job
+                :for={product <- @snapshot.products}
+                :if={@analyst.partial?}
+                product={product}
+                analyst={product_analyst(@analyst, product.id)}
+              />
             </div>
           </section>
           <.last_analysis_panel snapshot={@snapshot} analysis={@snapshot.last_ready_analysis} />
@@ -481,25 +489,25 @@ defmodule ExpimWeb.DashboardLive do
             <dl class="info">
               <dt>Роль</dt>
               <dd>ИИ-аналитик</dd>
-              <dt>Приоритеты</dt>
+              <dt>Что проверяет ИИ-аналитик</dt>
               <dd>
-                Сначала ближайшая нехватка товара и маржа под риском. Затем лишний запас и неопределённость прогноза.
+                По каждому товару: хватит ли запаса до поставки, что влияет на спрос и что делать с заказом.
               </dd>
               <dt>Что получает ИИ-аналитик</dt>
               <dd>
-                По каждому аромату передаём продажи по площадкам за два периода, динамику по неделям, типичный день, цены и затраты, акции по дням и сравнение с прошлым сезоном.
+                По каждому аромату передаём средние продажи в день за два периода, в том числе по площадкам, динамику по неделям, типичный день, обычную цену, цену и продажи дней со скидкой и признак сопоставимого прошлого сезона.
               </dd>
               <dt>Запас и закупки</dt>
               <dd>
-                Остатки, даты и объёмы заказов и поступлений, источник поступлений: из заказа или сверх заказа, остаток в пути, подтверждённые сроки, условия переноса.
+                Запас на складе, размер заказа, принятое из него и остаток в пути.
               </dd>
               <dt>Прогноз</dt>
               <dd>
-                Спрос по каждому сценарию, ожидаемый остаток, дата и объём дефицита, маржа с единицы и доход под риском.
+                Ожидаемый спрос в день до и после Нового года, а по выбранному прогнозу спрос до поставки, дефицит, остаток, число дней до нехватки и доход под риском.
               </dd>
               <dt>Когда обновляется анализ</dt>
               <dd>
-                Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. После сбоя анализ можно повторить вручную. Даже если после восстановления вы приняли столько же, ИИ-аналитик оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.
+                Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. После сбоя анализ можно повторить вручную: повтор запрашивает только товары без вывода. Даже если после восстановления вы приняли столько же, ИИ-аналитик оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.
               </dd>
             </dl>
             <p class="muted">
@@ -509,6 +517,25 @@ defmodule ExpimWeb.DashboardLive do
         </div>
       </div>
     </main>
+    """
+  end
+
+  defp product_job(assigns) do
+    ~H"""
+    <div class={["ai-job", !@analyst.result && "missing"]} data-item={@product.id}>
+      <b>{@product.name}</b>
+      <span>
+        <.analyst_mark phase={@analyst.phase} />
+        <%= cond do %>
+          <% @analyst.result -> %>
+            Вывод готов · {accepted_time(@analyst.result)} МСК
+          <% @analyst.phase in [:waiting, :checking] -> %>
+            Анализ идёт
+          <% true -> %>
+            {@analyst.pill}
+        <% end %>
+      </span>
+    </div>
     """
   end
 
@@ -597,7 +624,10 @@ defmodule ExpimWeb.DashboardLive do
 
   defp analyst_state(snapshot, checking_id) do
     current = snapshot.current_analysis
-    phase = phase(snapshot.status, current, checking_id)
+    job = phase(snapshot.status, current, checking_id)
+    results = snapshot.results
+    partial? = results != %{} and map_size(results) < length(snapshot.products)
+    header = if partial? and job not in [:waiting, :checking], do: :partial, else: job
 
     receipt_product =
       if current && current.kind == "receipt" do
@@ -605,19 +635,41 @@ defmodule ExpimWeb.DashboardLive do
       end
 
     %{
-      phase: phase,
-      headline: headline(phase, snapshot.status, current),
+      phase: header,
+      job: job,
+      results: results,
+      partial?: partial?,
+      headline: headline(job, snapshot.status, current),
       detail:
         if(receipt_product,
           do: "Анализ идёт после приёмки «#{receipt_product}».",
           else: "Готовим рекомендации."
         ),
-      short: short_label(phase),
-      pill: pill(phase),
+      short: short_label(header),
+      pill: pill(job),
       receipt_product: receipt_product,
       retry_id: if(Inventory.retryable?(current), do: current.id),
       completed_at: current && current.completed_at
     }
+  end
+
+  defp product_analyst(analyst, product_id) do
+    case analyst.results[product_id] do
+      nil ->
+        Map.merge(analyst, %{phase: analyst.job, result: nil})
+
+      result ->
+        Map.merge(analyst, %{phase: :ready, result: result})
+    end
+  end
+
+  defp missing_products(%{results: results}, _shown_id) when results == %{}, do: []
+
+  defp missing_products(snapshot, shown_id) do
+    Enum.reject(
+      snapshot.products,
+      &(&1.id == shown_id or Map.has_key?(snapshot.results, &1.id))
+    )
   end
 
   defp phase(status, current, checking_id) when status in [:preparing, :updating] do
@@ -635,6 +687,7 @@ defmodule ExpimWeb.DashboardLive do
   defp short_label(:waiting), do: "идёт анализ"
   defp short_label(:checking), do: "проверка ответа"
   defp short_label(:ready), do: "выводы готовы"
+  defp short_label(:partial), do: "выводы есть не по всем товарам"
   defp short_label(:unavailable), do: "нет ответа"
   defp short_label(:invalid), do: "ответ отклонён"
   defp short_label(:unconfigured), do: "не настроен"
@@ -646,15 +699,8 @@ defmodule ExpimWeb.DashboardLive do
   defp pill(:invalid), do: "Ответ отклонён"
   defp pill(:unconfigured), do: "Не настроен"
 
-  defp advice(snapshot, product_id, field) do
-    case Inventory.result_for(snapshot, product_id) do
-      %{^field => text} -> text
-      _ -> nil
-    end
-  end
-
-  defp last_accepted(%{latest_receipt: nil, products: [first | _]}), do: first.id
-  defp last_accepted(%{latest_receipt: receipt}), do: receipt.product_id
+  defp last_received(%{latest_receipt: nil, products: [first | _]}), do: first.id
+  defp last_received(%{latest_receipt: receipt}), do: receipt.product_id
 
   defp product_names(snapshot), do: Map.new(snapshot.products, &{&1.id, &1.name})
 

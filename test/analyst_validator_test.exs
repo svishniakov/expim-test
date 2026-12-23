@@ -5,13 +5,17 @@ defmodule Expim.AnalystValidatorTest do
   alias Expim.Analyst.Validator
   alias Expim.Test.FakeApi
 
-  defp response_for(stocks) do
-    payload = Inventory.build_payload(stocks)
-    body = Analyst.request_body(payload)
-    {payload, FakeApi.correct_response(body)}
+  @ids ~w(white_musk black_vanilla bergamot)
+  @risk "Есть риск дефицита"
+  @no_risk "Риска дефицита нет"
+
+  defp state(white_stock, from_order \\ %{}) do
+    stocks = %{"white_musk" => white_stock, "black_vanilla" => 325, "bergamot" => 360}
+    payload = Inventory.build_payload(stocks, from_order)
+    {payload, FakeApi.correct_response(Analyst.request_body(payload))}
   end
 
-  defp update_product(response, id, fun) do
+  defp update(response, id, fun) do
     products =
       Enum.map(response["products"], fn product ->
         if product["id"] == id, do: fun.(product), else: product
@@ -20,689 +24,413 @@ defmodule Expim.AnalystValidatorTest do
     %{response | "products" => products}
   end
 
-  test "valid baseline response passes and contains only risk comment" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
+  defp put(response, id, field, value), do: update(response, id, &Map.put(&1, field, value))
 
-    assert {:ok, result} = Validator.validate(response, payload)
-    assert map_size(result) == 3
-    assert result["white_musk"]["verdict"] == "Есть риск дефицита"
-    assert result["white_musk"]["summary_comment"] =~ "25.12"
-    assert result["white_musk"]["summary_comment"] =~ "510"
-    assert result["black_vanilla"]["summary_comment"] == nil
-    assert result["bergamot"]["summary_comment"] == nil
-    assert result["white_musk"]["basis"] =~ "178 500 ₽"
+  defp accepted_and_rejected(response, payload, ids \\ @ids) do
+    assert {:ok, accepted, rejected} = Validator.validate(response, payload, ids)
+
+    {accepted |> Map.keys() |> Enum.sort(),
+     Enum.map(rejected, &{&1.product_id, &1.code, &1.field})}
   end
 
-  test "valid +100 response with 410 and 27.12 passes" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    assert {:ok, result} = Validator.validate(response, payload)
-    white = result["white_musk"]
-    assert white["deficit"] == 410
-    assert white["first_shortage"] == "27.12"
-    assert white["risk"] == 143_500
-    assert white["summary_comment"] =~ "410"
-    assert white["summary_comment"] =~ "600"
-    assert white["summary_comment"] =~ "27.12"
-    assert white["summary_comment"] =~ "410"
-    refute white["summary_comment"] =~ "143 500"
-    assert white["action"] =~ "410"
-    assert white["action"] =~ "27.12"
+  defp assert_only_vanilla_rejected(response, payload, code, field) do
+    assert accepted_and_rejected(response, payload) ==
+             {["bergamot", "white_musk"], [{"black_vanilla", code, field}]}
   end
 
-  test "empty, incomplete and truncated structures are rejected" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
-
-    assert {:error, _} = Validator.validate(%{}, payload)
-    assert {:error, _} = Validator.validate(%{"products" => []}, payload)
-
-    incomplete = %{response | "products" => Enum.take(response["products"], 2)}
-    assert {:error, _} = Validator.validate(incomplete, payload)
-
-    missing_field =
-      update_product(response, "white_musk", fn product -> Map.delete(product, "basis") end)
-
-    assert {:error, _} = Validator.validate(missing_field, payload)
-
-    empty_text =
-      update_product(response, "white_musk", fn product -> Map.put(product, "action", " ") end)
-
-    assert {:error, _} = Validator.validate(empty_text, payload)
-  end
-
-  test "wrong verdict, action flag and structured numbers are rejected" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
-
-    bad_verdict =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "verdict", "Риска дефицита нет")
-      end)
-
-    assert {:error, _} = Validator.validate(bad_verdict, payload)
-
-    bad_kind =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action_kind", "keep")
-      end)
-
-    assert {:error, _} = Validator.validate(bad_kind, payload)
-
-    bad_deficit =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "deficit", 480)
-      end)
-
-    assert {:error, _} = Validator.validate(bad_deficit, payload)
-
-    bad_risk =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "risk", 168_000)
-      end)
-
-    assert {:error, _} = Validator.validate(bad_risk, payload)
-
-    bad_date =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "first_shortage", "26.12")
-      end)
-
-    assert {:error, _} = Validator.validate(bad_date, payload)
-  end
-
-  test "summary comment is rejected for a product without deficit" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
-
-    unexpected =
-      update_product(response, "black_vanilla", fn product ->
-        Map.put(product, "summary_comment", "Оставить заказ без изменений.")
-      end)
-
-    assert {:error, _} = Validator.validate(unexpected, payload)
-  end
-
-  test "numbers and dates outside allowed facts are rejected" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
-
-    bad_number =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "basis", "Ожидаемый спрос 999 шт. до 07.01.")
-      end)
-
-    assert {:error, :bad_fact} = Validator.validate(bad_number, payload)
-
-    bad_date =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "changes", "Ожидаемый дефицит наступит 29.12.")
-      end)
-
-    assert {:error, :bad_fact} = Validator.validate(bad_date, payload)
-
-    other_scenario =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "basis", "Дефицит 480 шт., первая нехватка 26.12.")
-      end)
-
-    assert {:error, :bad_fact} = Validator.validate(other_scenario, payload)
-  end
-
-  test "risk comment must name deficit and first shortage date and not repeat risk sum" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    without_deficit =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "summary_comment", "Уже 27.12 товара может не хватить.")
-      end)
-
-    assert {:error, :incomplete} = Validator.validate(without_deficit, payload)
-
-    without_date =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "summary_comment", "Уже скоро может не хватить 410 шт.")
-      end)
-
-    assert {:error, :incomplete} = Validator.validate(without_date, payload)
-
-    repeats_risk =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "summary_comment",
-          "Уже 27.12 не хватит 410 шт., под риском 143 500 ₽."
-        )
-      end)
-
-    assert {:error, _} = Validator.validate(repeats_risk, payload)
-  end
-
-  test "risk action either names both values or avoids numbers and dates" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    generic =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "action",
-          "Сегодня уточнить возможность досрочной доставки у поставщика."
-        )
-      end)
-
-    assert {:ok, _} = Validator.validate(generic, payload)
-
-    only_qty =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action", "Получить 410 шт.")
-      end)
-
-    assert {:error, :bad_action} = Validator.validate(only_qty, payload)
-
-    only_date =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action", "Получить доставку до 27.12.")
-      end)
-
-    assert {:error, :bad_action} = Validator.validate(only_date, payload)
-
-    only_transit =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action", "Учесть 600 шт. в пути.")
-      end)
-
-    assert {:error, :bad_action} = Validator.validate(only_transit, payload)
-  end
-
-  test "substitution of typical scenario values is rejected in comment, action and basis" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    variants = [
-      {"both", 380, "28.12"},
-      {"qty", 380, "27.12"},
-      {"date", 410, "28.12"}
-    ]
-
-    for field <- ["summary_comment", "action", "basis"], {values, deficit, date} <- variants do
-      text =
-        case {field, values} do
-          {"action", _} ->
-            "Получить #{deficit} шт. до начала продаж #{date}."
-
-          {"basis", _} ->
-            "Дефицит #{deficit} шт. Первая нехватка #{date}."
-
-          _ ->
-            "Уже #{date} товара может не хватить. Узнайте сегодня, можно ли получить #{deficit} из заказанных 600 шт. до начала продаж в этот день."
-        end
-
-      mutated =
-        update_product(response, "white_musk", fn product -> Map.put(product, field, text) end)
-
-      assert {:error, _} = Validator.validate(mutated, payload),
-             "expected rejection for field=#{field} values=#{values}"
-    end
-  end
-
-  test "correct response with 410 from 600 before 27.12 passes words of the model" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    assert {:ok, result} = Validator.validate(response, payload)
-    assert result["white_musk"]["verdict"] == "Есть риск дефицита"
-    assert result["white_musk"]["changes"] =~ "190 шт."
-  end
-
-  test "valid no-risk response after +600 passes" do
-    {payload, response} =
-      response_for(%{"white_musk" => 720, "black_vanilla" => 420, "bergamot" => 360})
-
-    assert {:ok, result} = Validator.validate(response, payload)
-    white = result["white_musk"]
-    assert white["verdict"] == "Риска дефицита нет"
-    assert white["deficit"] == 0
-    assert white["leftover"] == 90
-    assert white["risk"] == 0
-    assert white["first_shortage"] == nil
-    assert white["summary_comment"] == nil
-    assert white["basis"] =~ "90 шт."
-    assert white["basis"] =~ "0 ₽"
-  end
-
-  test "numbers before punctuation are extracted and still validated" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    for {field, text} <- [
-          {"basis", "Не хватит 380, нехватка начнётся 27.12."},
-          {"basis", "Не хватит 380."},
-          {"action", "Уточните у поставщика досрочную поставку, нужно 380."},
-          {"summary_comment",
-           "Уже 27.12 не хватит 410 шт. Узнайте, можно ли получить 380, пока есть время."}
+  test "each calculation state has its own verdict and action kind" do
+    for {white, from_order, verdict, kind} <- [
+          {120, %{}, @risk, "expedite"},
+          {630, %{}, @no_risk, "watch"},
+          {720, %{}, @no_risk, "keep"},
+          {720, %{"white_musk" => 600}, @no_risk, "watch"}
         ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
+      {payload, response} = state(white, from_order)
+      assert {:ok, accepted, []} = Validator.validate(response, payload, @ids)
+      assert accepted["white_musk"]["verdict"] == verdict
+      assert accepted["white_musk"]["action_kind"] == kind
+      assert accepted["black_vanilla"]["action_kind"] == "keep"
+      assert accepted["bergamot"]["action_kind"] == "keep"
 
-      assert {:error, _} = Validator.validate(mutated, payload),
-             "expected rejection for #{field}: #{text}"
-    end
+      for other <- ~w(expedite keep watch) -- [kind] do
+        wrong = put(response, "white_musk", "action_kind", other)
 
-    correct_comment =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "summary_comment", "С 27.12 не хватит 410. Уточните досрочную доставку.")
-      end)
-
-    assert {:ok, _} = Validator.validate(correct_comment, payload)
-
-    correct_action =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action", "Нужно 410, до начала продаж 27.12.")
-      end)
-
-    assert {:ok, _} = Validator.validate(correct_action, payload)
-
-    correct_basis =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "basis", "Не хватит 410, первая нехватка 27.12.")
-      end)
-
-    assert {:ok, _} = Validator.validate(correct_basis, payload)
-
-    for text <- ["Дефицит 410,5 шт. до 27.12.", "Дефицит 410.5 шт. до 27.12."] do
-      decimal = update_product(response, "white_musk", &Map.put(&1, "basis", text))
-      assert {:error, :bad_fact} = Validator.validate(decimal, payload)
+        assert {["bergamot", "black_vanilla"], [{"white_musk", :field_mismatch, :action_kind}]} =
+                 accepted_and_rejected(wrong, payload)
+      end
     end
   end
 
-  test "dates with month names are parsed and validated in all three fields" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+  test "only the seven stored values survive and a comment without deficit is ignored" do
+    {payload, response} = state(120)
 
-    for {field, text} <- [
-          {"basis", "Не хватит 410 шт., нехватка начнётся 28 декабря."},
-          {"action", "Получить 410 шт. до 28 декабря, первая нехватка 27.12."},
-          {"summary_comment", "Не хватит 410 шт. с 27.12. Получите партию до 28 декабря."}
-        ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
-
-      assert {:error, _} = Validator.validate(mutated, payload),
-             "expected rejection for #{field}: #{text}"
-    end
-
-    correct =
+    response =
       response
-      |> update_product("white_musk", fn product ->
-        Map.merge(product, %{
-          "summary_comment" => "27 декабря не хватит 410 шт. Уточните досрочную доставку.",
-          "action" => "Получить 410 шт. до 27 декабря.",
-          "basis" => "Не хватит 410 шт., первая нехватка 27 декабря."
-        })
-      end)
+      |> put("black_vanilla", "summary_comment", "999 шт.")
+      |> put("black_vanilla", "deficit", 5)
+      |> put("white_musk", "note", "лишнее поле")
 
-    assert {:ok, _} = Validator.validate(correct, payload)
+    assert {:ok, accepted, []} = Validator.validate(response, payload, @ids)
+
+    for result <- Map.values(accepted) do
+      assert Enum.sort(Map.keys(result)) ==
+               ~w(action action_kind basis changes summary_comment verdict)
+    end
+
+    assert accepted["black_vanilla"]["summary_comment"] == nil
+    assert accepted["white_musk"]["summary_comment"] =~ "раннюю поставку"
   end
 
-  test "strict rules for comment and action match the prompt restrictions" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+  test "a bad product rejects only itself" do
+    {payload, response} = state(220)
 
-    stock_comment =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "summary_comment", "На складе 220 шт., 27.12 не хватит 410 шт.")
-      end)
+    assert_only_vanilla_rejected(
+      put(response, "black_vanilla", "verdict", @risk),
+      payload,
+      :field_mismatch,
+      :verdict
+    )
 
-    assert {:error, :bad_fact} = Validator.validate(stock_comment, payload)
+    assert_only_vanilla_rejected(
+      update(response, "black_vanilla", &Map.delete(&1, "basis")),
+      payload,
+      :missing_field,
+      :basis
+    )
 
-    date_action =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "action", "Сегодня, 23.12, уточните доставку 410 шт. до 27.12.")
-      end)
+    assert_only_vanilla_rejected(
+      put(response, "black_vanilla", "action", "  "),
+      payload,
+      :empty_field,
+      :action
+    )
 
-    assert {:error, :bad_fact} = Validator.validate(date_action, payload)
+    assert_only_vanilla_rejected(
+      put(response, "black_vanilla", "changes", 5),
+      payload,
+      :invalid_field_type,
+      :changes
+    )
 
-    stock_basis =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "basis",
-          "На складе 220 шт. при спросе 630 шт., дефицит 410 шт., маржа 350 ₽, риск 143 500 ₽."
-        )
-      end)
+    missing = %{response | "products" => Enum.reject(response["products"], &vanilla?/1)}
+    assert_only_vanilla_rejected(missing, payload, :missing_product, :products)
 
-    assert {:ok, _} = Validator.validate(stock_basis, payload)
+    duplicate = %{
+      response
+      | "products" => response["products"] ++ Enum.filter(response["products"], &vanilla?/1)
+    }
+
+    assert_only_vanilla_rejected(duplicate, payload, :duplicate_product, :products)
   end
 
-  test "weekly dynamics and previous typical day are valid facts" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
+  test "a risk product requires a summary comment" do
+    {payload, response} = state(120)
 
-    basis =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "basis",
-          "Продажи выросли: типичный день был 22, сейчас 28; недели 259, 273, 287, 301; дефицит 510 шт., риск 178 500 ₽."
-        )
-      end)
+    for value <- [nil, "", 7] do
+      broken = put(response, "white_musk", "summary_comment", value)
 
-    assert {:ok, _} = Validator.validate(basis, payload)
-
-    comment =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "summary_comment",
-          "Продажи выросли: 259, 273, 287, 301 шт. за недели. Уже 25.12 не хватит 510 шт."
-        )
-      end)
-
-    assert {:ok, _} = Validator.validate(comment, payload)
+      assert {["bergamot", "black_vanilla"], [{"white_musk", _code, :summary_comment}]} =
+               accepted_and_rejected(broken, payload)
+    end
   end
 
-  test "wrong dates written as 28/12, 28-12, 28-му декабря and 28-го числа are rejected" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+  test "foreign and unrequested products are skipped" do
+    {payload, response} = state(120)
+    foreign = %{"id" => "foreign", "basis" => "чужое"}
+    response = %{response | "products" => [foreign, "мусор", nil] ++ response["products"]}
+
+    assert accepted_and_rejected(response, payload) == {Enum.sort(@ids), []}
+
+    assert accepted_and_rejected(response, payload, ["black_vanilla"]) ==
+             {["black_vanilla"], []}
+
+    assert accepted_and_rejected(%{"products" => []}, payload, ["bergamot"]) ==
+             {[], [{"bergamot", :missing_product, :products}]}
+  end
+
+  test "a response without a product list gives nothing" do
+    {payload, _response} = state(120)
+
+    for response <- [%{}, %{"products" => %{}}, %{"products" => nil}] do
+      assert {:error, %{code: :invalid_products}} = Validator.validate(response, payload, @ids)
+    end
+
+    assert {:error, %{code: :invalid_response}} = Validator.validate([], payload, @ids)
+  end
+
+  test "numbers in model text reject only their product" do
+    {payload, response} = state(220)
 
     for text <- [
-          "Не хватит 410 шт., нехватка 28/12.",
-          "Не хватит 410 шт., нехватка 28-12.",
-          "Не хватит 410 шт., нехватка 28-му декабря.",
-          "Не хватит 410 шт., нехватка 28-го числа."
+          "5 дней со скидкой",
+          "пять дней со скидкой",
+          "С 10 по 11 декабря цена была 1 190 ₽",
+          "999 шт.",
+          "пятьсот десять штук"
+        ],
+        field <- ["basis", "action", "changes"] do
+      assert_only_vanilla_rejected(
+        put(response, "black_vanilla", field, text),
+        payload,
+        :number_in_text,
+        String.to_existing_atom(field)
+      )
+    end
+
+    accepted = "Скидки дали короткий всплеск, в обычные дни спрос ровный"
+    response = put(response, "black_vanilla", "basis", accepted)
+
+    assert {:ok, %{"black_vanilla" => %{"basis" => ^accepted}}, []} =
+             Validator.validate(response, payload, @ids)
+  end
+
+  test "digits, percent signs and numerals in any form are numbers" do
+    for text <- [
+          "Рост на 25%",
+          "Рост в процентах: ％",
+          "Осталось ½ партии",
+          "два дня",
+          "двух недель",
+          "трёх товаров",
+          "трем покупателям",
+          "четырьмя партиями",
+          "к пяти штукам",
+          "семь дней",
+          "восемью штуками",
+          "одиннадцать штук",
+          "двадцати дней",
+          "сорок штук",
+          "пятидесяти штук",
+          "девяносто штук",
+          "сто штук",
+          "двести штук",
+          "пятисот штук",
+          "тысяча рублей",
+          "несколько тысяч",
+          "миллион",
+          "сотни покупателей",
+          "десятки штук",
+          "ноль остатка",
+          "двое суток",
+          "Продажи выросли вдвое",
+          "Спрос вырос втрое",
+          "дважды за месяц",
+          "полтора месяца",
+          "половина партии",
+          "наполовину",
+          "треть запаса",
+          "две трети",
+          "четверть запаса",
+          "полмесяца",
+          "трёхдневная акция",
+          "двухнедельный рост",
+          "двукратный рост",
+          "третий день",
+          "к пятому дню",
+          "на десятый день",
+          "с первого января",
+          "После второго января",
+          "до первого числа",
+          "Пя́ть дней",
+          "ПЯТЬ дней",
+          "пят\u00ADь дней"
         ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
-      assert {:error, _} = Validator.validate(mutated, payload), "expected rejection for: #{text}"
+      assert Validator.number?(text), "expected a number in #{inspect(text)}"
+    end
+  end
+
+  test "allowed words and ordinary Russian text are not numbers" do
+    for text <- [
+          "один из товаров",
+          "одна партия и одно решение",
+          "оба товара, обе площадки",
+          "первый заказ и вторая партия",
+          "в первую неделю января",
+          "Во-первых, спрос ровный. Во-вторых, запаса хватает. В-третьих, сезон впереди.",
+          "однажды и одинаково",
+          "Стоит следить: сторона спроса стабильна, стало тише.",
+          "Опять пятница и четверг",
+          "Семья покупает подарки, семинар не влияет",
+          "Остаток нулевой, запаса хватает без резерва",
+          "разовый всплеск от скидок",
+          "многократные покупки и неоднократный спрос",
+          "пара дней и несколько недель",
+          "Сотрудник поставщика подтвердит срок",
+          "Пятна на этикетке не влияют на спрос"
+        ] do
+      refute Validator.number?(text), "false number in #{inspect(text)}"
+    end
+  end
+
+  test "advice to expedite is rejected without a deficit unless negated" do
+    {payload, response} = state(120)
+
+    for text <- [
+          "Ускорьте поставку из заказа.",
+          "Стоит ускорить часть партии.",
+          "Попросите об ускорении доставки.",
+          "Перенесите поставку на более ранний срок.",
+          "Договоритесь о переносе.",
+          "Попробуйте получить часть заказа раньше.",
+          "Узнайте, можно ли пораньше доставить партию.",
+          "Запросите досрочную поставку.",
+          "Сдвиньте срок поставки.",
+          "Не стоит откладывать перенос поставки.",
+          "Не нужно ждать, ускорьте поставку.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку.",
+          "Узнайте о ранней поставке."
+        ] do
+      assert_only_vanilla_rejected(
+        put(response, "black_vanilla", "action", text),
+        payload,
+        :order_advice,
+        :action
+      )
     end
 
     for text <- [
-          "Не хватит 410 шт., нехватка 27/12.",
-          "Не хватит 410 шт., нехватка 27-12.",
-          "Не хватит 410 шт., нехватка 27-му декабря."
-        ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
-      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for: #{text}"
-    end
-
-    correct_day_only =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "basis", "Не хватит 410 шт., нехватка 27-го числа.")
-      end)
-
-    assert {:ok, _} = Validator.validate(correct_day_only, payload)
-  end
-
-  test "other scenario forecast numbers and dates are rejected even when they match historical facts" do
-    {payload, response} =
-      response_for(%{"white_musk" => 320, "black_vanilla" => 420, "bergamot" => 360})
-
-    assert {:ok, result} = Validator.validate(response, payload)
-    assert result["white_musk"]["deficit"] == 310
-    assert result["white_musk"]["first_shortage"] == "29.12"
-
-    for text <- [
-          "На складе 320 шт. при ожидаемом спросе 630 шт. до 07.01 не хватит 280 шт. Первая нехватка 31.12.",
-          "Дефицит 280 шт., нехватка 31.12.",
-          "Дефицит 280 шт.",
-          "Первая нехватка 31.12."
-        ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
-      assert {:error, _} = Validator.validate(mutated, payload), "expected rejection for: #{text}"
-    end
-
-    for text <- [
-          "Продажи Wildberries 280 шт.; в прошлом сезоне 31 декабря спрос вырос до 40.",
-          "На складе 320 шт., продажи Ozon 784 шт., Wildberries 280 шт.; 31 декабря прошлого сезона спрос был 40 шт.",
-          "Дефицит 310 шт., первая нехватка 29.12, под риском 108 500 ₽."
-        ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
-      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for: #{text}"
-    end
-  end
-
-  test "transit quantity is accepted near demand and forecast words at any stock" do
-    for {stock, basis} <- [
-          {120,
-           "На складе 120 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 25.12 не хватит 510 шт."},
-          {220,
-           "На складе 220 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 27.12 не хватит 410 шт."},
-          {720,
-           "На складе 720 шт. При спросе 630 партия 600 шт. придёт только 07.01, остаток 90 шт."}
-        ] do
-      {payload, response} =
-        response_for(%{"white_musk" => stock, "black_vanilla" => 420, "bergamot" => 360})
-
-      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", basis))
-      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for #{basis}"
-    end
-
-    for stock <- [120, 220, 720] do
-      {payload, response} =
-        response_for(%{"white_musk" => stock, "black_vanilla" => 420, "bergamot" => 360})
-
-      mutated =
-        update_product(response, "white_musk", fn product ->
-          Map.put(product, "basis", "Спрос вырос, партия 600 шт. придёт 07.01.")
-        end)
-
-      assert {:ok, _} = Validator.validate(mutated, payload),
-             "expected acceptance for stock #{stock}"
-    end
-
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    comment =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "summary_comment", "По прогнозу 410 из 600 шт. нужны до 27.12.")
-      end)
-
-    assert {:ok, _} = Validator.validate(comment, payload)
-
-    substituted =
-      update_product(response, "white_musk", fn product ->
-        Map.put(
-          product,
-          "basis",
-          "На складе 220 шт. При спросе 630 партия 600 шт. придёт только 07.01, с 28.12 не хватит 380 шт."
-        )
-      end)
-
-    assert {:error, _} = Validator.validate(substituted, payload)
-  end
-
-  test "forecast boundary dates are accepted in basis for every product" do
-    {payload, response} =
-      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
-
-    texts = [
-      {"white_musk",
-       "На складе 120 шт. Период с 23 декабря по 6 января, с 1 января по 6 января, до 31.12 и до 06.01, с 01.01, не хватит 510 шт., первая нехватка 25.12."},
-      {"black_vanilla",
-       "На складе 420 шт. Период с 23 декабря по 6 января, с 1 января, с 01.01, до 31.12, до 06.01: спрос 300 шт., останется 120 шт."},
-      {"bergamot",
-       "На складе 360 шт. Период с 23 декабря по 6 января, с 1 января, с 01.01, до 31.12, до 06.01: спрос 225 шт., останется 135 шт."}
-    ]
-
-    for {product_id, text} <- texts do
-      mutated = update_product(response, product_id, &Map.put(&1, "basis", text))
-
-      assert {:ok, _} = Validator.validate(mutated, payload),
-             "expected acceptance for #{product_id}: #{text}"
-    end
-  end
-
-  test "forecast boundary dates remain restricted in deficit comment and action" do
-    {payload, response} =
-      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
-
-    for {field, text} <- [
-          {"summary_comment", "Уже 27.12 не хватит 410 шт. Спрос с 1 января упадёт."},
-          {"action", "Получить 410 шт. до 27.12, с 1 января ускорить поставку."}
-        ] do
-      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
-      field_atom = if field == "summary_comment", do: :summary_comment, else: :action
-
-      assert {:error, :bad_fact} = Validator.validate(mutated, payload)
-
-      assert {:error,
-              %{
-                stage: :validation,
-                code: :bad_date,
-                field: ^field_atom,
-                product_id: "white_musk"
-              }} = Validator.validate_detailed(mutated, payload)
-    end
-
-    basis =
-      update_product(response, "white_musk", fn product ->
-        Map.put(product, "basis", "Спрос с 1 января упадёт, с 27.12 не хватит 410 шт.")
-      end)
-
-    assert {:ok, _} = Validator.validate(basis, payload)
-  end
-
-  test "boundary dates cannot replace the shortage date while period boundaries stay valid" do
-    {payload_360, response_360} =
-      response_for(%{"white_musk" => 360, "black_vanilla" => 420, "bergamot" => 360})
-
-    for text <- ["С 1 января не хватит 270 шт.", "Первая нехватка 1 января."] do
-      mutated = update_product(response_360, "white_musk", &Map.put(&1, "basis", text))
-      assert {:error, :bad_fact} = Validator.validate(mutated, payload_360)
-
-      assert {:error,
-              %{
-                stage: :validation,
-                code: :other_scenario_fact,
-                field: :basis,
-                product_id: "white_musk"
-              }} = Validator.validate_detailed(mutated, payload_360)
-    end
-
-    correct_360 =
-      update_product(response_360, "white_musk", fn product ->
-        Map.put(product, "basis", "Дефицит 270 шт., первая нехватка 30.12.")
-      end)
-
-    assert {:ok, _} = Validator.validate(correct_360, payload_360)
-
-    {payload_320, response_320} =
-      response_for(%{"white_musk" => 320, "black_vanilla" => 420, "bergamot" => 360})
-
-    boundary_320 =
-      update_product(response_320, "white_musk", fn product ->
-        Map.put(product, "basis", "Прогноз до 31.12 — 50 шт. в день.")
-      end)
-
-    assert {:ok, _} = Validator.validate(boundary_320, payload_320)
-
-    wrong_320 =
-      update_product(response_320, "white_musk", fn product ->
-        Map.put(product, "basis", "Первая нехватка 31.12.")
-      end)
-
-    assert {:error, :bad_fact} = Validator.validate(wrong_320, payload_320)
-  end
-end
-
-defmodule Expim.AnalystValidatorOrderTest do
-  use ExUnit.Case, async: true
-
-  alias Expim.{Analyst, Inventory}
-  alias Expim.Analyst.Validator
-  alias Expim.Test.FakeApi
-
-  defp response_for(white_stock, from_order) do
-    stocks = %{"white_musk" => white_stock, "black_vanilla" => 325, "bergamot" => 360}
-    payload = Inventory.build_payload(stocks, from_order)
-    {payload, FakeApi.correct_response(Analyst.request_body(payload))}
-  end
-
-  defp put_white(response, field, text) do
-    products =
-      Enum.map(response["products"], fn
-        %{"id" => "white_musk"} = product -> Map.put(product, field, text)
-        product -> product
-      end)
-
-    %{response | "products" => products}
-  end
-
-  test "prices, costs, promotions and order quantities are accepted facts" do
-    {payload, response} = response_for(220, %{"white_musk" => 100})
-
-    text =
-      "Цена 1 490 ₽, закупка 900 ₽, комиссии и доставка 240 ₽. " <>
-        "Заказ 600 шт., принято из него 100 шт., в пути 500 шт."
-
-    assert {:ok, _} = Validator.validate(put_white(response, "basis", text), payload)
-
-    vanilla_promo = "Акции: 01.12 по 1 090 ₽ продали 45 шт., 22.12 по 1 050 ₽ продали 100 шт."
-
-    vanilla =
-      update_in(response["products"], fn products ->
-        Enum.map(products, fn
-          %{"id" => "black_vanilla"} = product -> Map.put(product, "changes", vanilla_promo)
-          product -> product
-        end)
-      end)
-
-    assert {:ok, _} = Validator.validate(vanilla, payload)
-
-    for foreign <- ["Цена 1 380 ₽.", "Акция 05.12.", "В пути 470 шт."] do
-      assert {:error, :bad_fact} =
-               Validator.validate(put_white(response, "basis", foreign), payload),
-             "expected rejection for #{foreign}"
-    end
-  end
-
-  test "stock that lasts exactly is accepted without advice to speed up" do
-    {payload, response} = response_for(630, %{})
-    assert {:ok, result} = Validator.validate(response, payload)
-
-    white = result["white_musk"]
-    assert {white["deficit"], white["leftover"]} == {0, 0}
-    refute white["action"] =~ ~r/ускор|перенес/iu
-  end
-
-  test "advice about a fully received order is rejected, stock control is accepted" do
-    {payload, response} = response_for(720, %{"white_musk" => 600})
-    assert {:ok, _} = Validator.validate(response, payload)
-
-    for rejected <- [
-          "Ускорить поставку из заказа.",
-          "Перенесите поставку раньше.",
-          "Оставить заказ без изменений.",
-          "Сохраняйте партию без изменений.",
-          "Заказ оставить без изменений.",
-          "Не нужно ждать, ускорьте поставку."
-        ] do
-      assert {:error, %{code: :order_complete, product_id: "white_musk", field: :action}} =
-               Validator.validate_detailed(put_white(response, "action", rejected), payload),
-             "expected rejection for #{rejected}"
-    end
-
-    for accepted <- [
-          "Проверяйте запас по мере продаж.",
-          "Следить за продажами и проверять остаток.",
           "Ускорять поставку не нужно.",
-          "Переносить поставку незачем, проверяйте запас.",
-          "Не переносите поставку, проверяйте запас."
+          "Переносить заказ незачем, оставьте как есть.",
+          "Досрочная доставка не требуется.",
+          "Нет необходимости получать партию раньше.",
+          "Не переносите поставку.",
+          "Оставьте заказ без изменений.",
+          "Если спрос ускорится, проверьте запас раньше.",
+          "Чтобы ускорить продажи, следите за спросом.",
+          "Ранняя поставка не нужна.",
+          "Уточнять раннюю доставку не нужно.",
+          "Не уточняйте раннюю поставку.",
+          "Ранняя доставка не потребуется.",
+          "Запаса хватит без ранней поставки."
         ] do
-      assert {:ok, _} = Validator.validate(put_white(response, "action", accepted), payload),
-             "expected acceptance for #{accepted}"
+      assert {:ok, %{"black_vanilla" => _}, []} =
+               Validator.validate(
+                 put(response, "black_vanilla", "action", text),
+                 payload,
+                 @ids
+               ),
+             "expected acceptance of #{inspect(text)}"
+    end
+
+    changes = put(response, "black_vanilla", "changes", "Если спрос вырастет, ускорьте поставку.")
+    assert {:ok, %{"black_vanilla" => _}, []} = Validator.validate(changes, payload, @ids)
+
+    for text <- [
+          "Ускорьте часть партии, уточнив срок.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку."
+        ] do
+      expedite = put(response, "white_musk", "action", text)
+      assert {:ok, %{"white_musk" => _}, []} = Validator.validate(expedite, payload, @ids)
     end
   end
 
-  test "order advice stays allowed while part of the order is in transit" do
-    {payload, response} = response_for(720, %{})
+  test "a received order cannot be expedited, moved or kept" do
+    {payload, response} = state(720, %{"white_musk" => 600})
+    others = ["bergamot", "black_vanilla"]
 
-    assert {:ok, _} =
-             Validator.validate(
-               put_white(response, "action", "Оставить заказ без изменений."),
-               payload
-             )
+    for text <- [
+          "Ускорьте поставку из заказа.",
+          "Перенесите заказ.",
+          "Получите партию досрочно.",
+          "Оставьте заказ без изменений.",
+          "Сохраните поставку.",
+          "Заказ оставить как есть.",
+          "Поставку провести без изменений.",
+          "Не меняйте заказ.",
+          "Уточните раннюю поставку.",
+          "Уточните раннюю доставку."
+        ],
+        field <- ["action", "changes"] do
+      assert accepted_and_rejected(put(response, "white_musk", field, text), payload) ==
+               {others, [{"white_musk", :order_advice, String.to_existing_atom(field)}]},
+             "expected rejection of #{inspect(text)} in #{field}"
+    end
+
+    for text <- [
+          "Заказ уже получен, следите за запасом.",
+          "Ускорять нечего, проверяйте остаток.",
+          "Заказ переносить не нужно.",
+          "Следите за запасом после получения заказа.",
+          "Оставьте запас под наблюдением после получения заказа.",
+          "После получения заказа оставьте запас под наблюдением.",
+          "Проверьте остаток приблизительно к сроку поставки.",
+          "Решение изменится, если сдвинется спрос.",
+          "Получить партию раньше уже не получится.",
+          "Если спрос ускорится, проверьте остаток.",
+          "Ранняя поставка не нужна.",
+          "Уточнять раннюю доставку не нужно."
+        ],
+        field <- ["action", "changes"] do
+      assert {:ok, %{"white_musk" => _}, []} =
+               Validator.validate(put(response, "white_musk", field, text), payload, @ids),
+             "expected acceptance of #{inspect(text)} in #{field}"
+    end
   end
+
+  test "the request carries only the short data of the requested products" do
+    {payload, _response} = state(220, %{"white_musk" => 100})
+    body = Analyst.request_body(payload)
+
+    assert body["model"] == "deepseek-flash"
+    assert body["thinking"] == %{"type" => "disabled"}
+    assert body["max_tokens"] == 2048
+    refute Map.has_key?(body, "reasoning_effort")
+
+    [system, user] = body["messages"]
+    assert system == %{"role" => "system", "content" => Analyst.system_prompt()}
+    refute user["content"] =~ "\n"
+    refute user["content"] =~ ": "
+
+    data = Jason.decode!(user["content"])
+    assert Map.keys(data) == ["products"]
+    assert Enum.map(data["products"], & &1["id"]) == @ids
+
+    for product <- data["products"] do
+      assert Enum.sort(Map.keys(product)) ==
+               Enum.sort(~w(id name previous_period current_period weekly_per_day regular_price
+                    discount_days comparable_season expected_per_day stock order forecast))
+
+      for period <- ["previous_period", "current_period"] do
+        assert Enum.sort(Map.keys(product[period])) ==
+                 ~w(ozon_per_day per_day typical_day wildberries_per_day)
+      end
+
+      assert Enum.sort(Map.keys(product["forecast"])) ==
+               ~w(days_to_shortage deficit demand income_at_risk leftover)
+    end
+
+    [white, vanilla, bergamot] = data["products"]
+    assert white["order"] == %{"size" => 600, "received" => 100, "in_transit" => 500}
+    assert white["weekly_per_day"] == [37, 39, 41, 43]
+    assert white["expected_per_day"] == %{"before_new_year" => 50, "after_new_year" => 30}
+    assert white["forecast"]["days_to_shortage"] == 4
+    assert white["forecast"]["income_at_risk"] == 143_500
+    assert white["current_period"]["ozon_per_day"] == 28
+    assert length(vanilla["discount_days"]) == 5
+    assert Enum.at(vanilla["discount_days"], 1) == %{"price" => 1190, "sold" => 38}
+    assert vanilla["forecast"]["days_to_shortage"] == nil
+    refute bergamot["comparable_season"]
+
+    for secret <- ["test-api-key", "purchase_cost", "fees", "scenario", "past_season", "12.2026"] do
+      refute user["content"] =~ secret
+    end
+
+    refute user["content"] =~ ~r/"\d\d\.\d\d/
+
+    subset = Analyst.request_body(payload, ["black_vanilla"])
+    assert [%{"id" => "black_vanilla"}] = FakeApi.extract_data(subset)["products"]
+  end
+
+  test "the prompt asks for text without numbers, including its example" do
+    [_, example] = String.split(Analyst.system_prompt(), "Пример ответа:\n\n")
+    [product] = Jason.decode!(example)["products"]
+
+    for field <- ~w(basis action changes summary_comment) do
+      refute Validator.number?(product[field])
+    end
+  end
+
+  defp vanilla?(product), do: product["id"] == "black_vanilla"
 end

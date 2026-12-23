@@ -8,9 +8,18 @@ EXPIM Control — приложение на Phoenix 1.8 и LiveView 1.2 для �
 - Страница товара: выводы ИИ-аналитика, цена, продажи и заработок по дням, сравнение дня акции с обычным, склад, прогноз до поставки 7 января и расчёт закупки.
 - Приёмка двух видов: партия сверх заказа не меняет остаток в пути, приёмка из январского заказа уменьшает его. Больше остатка из заказа принять нельзя.
 - Ход анализа: ожидание ответа, проверка, готовый вывод. После сбоя связи или отклонённого ответа анализ можно повторить без новой приёмки.
+- Вывод по каждому товару принимается отдельно. Если по одному ответ не прошёл проверку, выводы по остальным остаются на экране, а «Повторить анализ» запрашивает только недостающие. Перезапуск и сброс демо к тем же остаткам их сохраняют.
 - «Сбросить демо» возвращает исходные остатки и очищает журнал.
 
 Расчёт закупки ничего не записывает и заказов не оформляет. Цены, затраты и продажи демонстрационные.
+
+## Ответ ИИ-аналитика
+
+Одно событие даёт один запрос на три товара. Рассуждения модели отключены, ответ ограничен 2048 токенами. Весь системный промпт виден в настройках, а в сообщении пользователя лежит только короткая сводка по товарам в JSON.
+
+Модель отвечает без цифр и дат: количества, суммы и сроки приложение берёт из своего расчёта. Для каждого товара проверяются вердикт, вид действия, заполненность полей, отсутствие чисел в тексте и то, что совет не противоречит состоянию заказа. Автоматических повторов нет.
+
+Если для текущих остатков нет ни готового, ни частичного анализа, запуск с ключом сам отправляет один запрос, возможно платный.
 
 ## Запуск релиза
 
@@ -46,7 +55,7 @@ docker run --name expim-app \
 
 Миграции SQLite выполняются автоматически при старте приложения. Приёмки из базы прежней версии сохраняются и считаются партиями сверх заказа, а анализ для них готовится заново одним запросом. Для обновления на новом образе сначала остановите старый контейнер, затем запустите новый с тем же томом `/data`: так исключается одновременная работа двух экземпляров с одним файлом SQLite. Категорию тома `/data` должен иметь право записи пользователя контейнера (`nobody`, uid 65534 в образе).
 
-Вход защищён на HTTP-запросах и при подключении LiveView. Выход закрывает все открытые вкладки этой сессии. Состояние (остатки, журнал, готовый анализ) сохраняется при обновлении страницы, повторном входе и перезапуске с тем же томом.
+Вход защищён на HTTP-запросах и при подключении LiveView. Выход закрывает все открытые вкладки этой сессии. Состояние (остатки, журнал, готовые и принятые выводы) сохраняется при обновлении страницы, повторном входе и перезапуске с тем же томом.
 
 ## Двойник API для QA
 
@@ -56,11 +65,11 @@ docker run --name expim-app \
 # сборка цели check (тесты и двойник внутри)
 DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 \
   docker build --target check --label bb.thread="$BB_THREAD_ID" \
-  -t expim-test/check:seller-06db8283-dev .
+  -t expim-test/check:analyst-dev .
 
 # запуск двойника в отдельном контейнере
 docker run --name expim-double --label bb.thread="$BB_THREAD_ID" \
-  -p 127.0.0.1:4010:4010 expim-test/check:seller-06db8283-dev \
+  -p 127.0.0.1:4010:4010 expim-test/check:analyst-dev \
   mix run --no-start test/double/server
 ```
 
@@ -71,23 +80,33 @@ docker run --name expim-double --label bb.thread="$BB_THREAD_ID" \
 - `GET /__health` — проверка доступности.
 - `GET /__requests` (и `GET /__stats`) — `count`, `completed` и список тел запросов в формате JSON.
 - `POST /__reset` — очистить счётчик и историю, вернуть режим `correct`.
-- `GET /__mode` — текущий режим.
-- `POST /__mode?mode=<режим>&delay_ms=<мс>&field=<поле>&values=<значения>` — задать режим (параметры можно передать и JSON-телом). Режимы:
-  - `correct` — верный ответ по переданной сводке;
-  - `delay` — задержать верный ответ на `delay_ms`;
-  - `drip` — отправлять пустые строки каждые 100 мс в течение `delay_ms`, проверяя общий предел 120 секунд;
-  - `error` — HTTP 500;
-  - `disconnect` — оборвать соединение;
-  - `empty`, `empty_content` — пустой ответ;
-  - `truncated`, `incomplete` — обрезанный и неполный JSON;
-  - `bad_verdict`, `bad_action_kind`, `bad_number`, `bad_date`, `bad_structured_number` — неверный вердикт, признак действия, число или дата;
-  - `order_advice` — совет ускорить поставку, когда весь заказ уже принят;
-  - `substitution` (или `substitution_comment`, `substitution_action`, `substitution_basis`) — верные структурные поля, но подмена в тексте числами и сроком другого сценария; `field=comment|action|basis`, `values=both|qty|date` позволяют подменить оба значения или только одно.
+- `GET /__mode` — текущие настройки.
+- `POST /__mode?mode=<режим>&delay_ms=<мс>&product=<товары>&field=<поле>&text=<текст>` — задать режим (параметры можно передать и JSON-телом). `delay_ms` задерживает ответ в любом режиме. `product` — идентификаторы через запятую, по умолчанию `black_vanilla`. `field` по умолчанию `basis`.
 
-Пример:
+Режимы всего ответа:
+
+- `correct` — верный ответ по товарам из запроса; `delay` — то же с задержкой в секунду;
+- `drip` — пустые строки каждые 100 мс в течение `delay_ms`, чтобы проверить общий предел ожидания;
+- `error` — HTTP 500; `disconnect` — обрыв соединения;
+- `empty`, `empty_content`, `whitespace_content` — пустой ответ;
+- `truncated`, `invalid_json`, `non_object_json`, `invalid_envelope_json`, `invalid_envelope` — неверный или неполный JSON;
+- `finish_length` — обрыв по длине.
+
+Режимы, которые портят только товары из `product`:
+
+- `text` — подставить `text` в поле `field`;
+- `bad_number` — число в поле `field`;
+- `bad_verdict`, `bad_action_kind` — неверный вердикт или вид действия;
+- `missing_field`, `empty_field`, `wrong_type` — испорченное поле `field`;
+- `missing_product`, `duplicate_product` — пропуск или дубль товара.
+
+Ещё два режима не смотрят на `product`: `extra_product` добавляет посторонний товар, `order_advice` советует ускорить поставку там, где заказ уже получен.
+
+Пример: ошибка только в тексте о «Чёрной ванили» и повтор с задержкой.
 
 ```sh
-curl -sS -X POST "http://127.0.0.1:4010/__mode?mode=substitution&field=comment&values=qty"
+curl -sS -X POST "http://127.0.0.1:4010/__mode?mode=bad_number&product=black_vanilla"
+curl -sS -X POST "http://127.0.0.1:4010/__mode?mode=correct&delay_ms=5000"
 curl -sS "http://127.0.0.1:4010/__requests"
 ```
 
@@ -96,19 +115,19 @@ curl -sS "http://127.0.0.1:4010/__requests"
 Обязательные команды выполняются из корня репозитория на чистом дереве, каждая отдельным вызовом:
 
 ```sh
-DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --target check --label bb.thread=$BB_THREAD_ID -t expim-test/check:seller-06db8283-dev .
-DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:seller-06db8283-dev mix format --check-formatted
-DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:seller-06db8283-dev mix test
-DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --label bb.thread=$BB_THREAD_ID -t expim-test/app:seller-06db8283-dev .
+DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --target check --label bb.thread=$BB_THREAD_ID -t expim-test/check:analyst-dev .
+DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:analyst-dev mix format --check-formatted
+DOCKER_HOST=unix:///run/user/1000/docker.sock docker run --label bb.thread=$BB_THREAD_ID expim-test/check:analyst-dev mix test
+DOCKER_HOST=unix:///run/user/1000/docker.sock BUILDX_GIT_LABELS=1 docker build --label bb.thread=$BB_THREAD_ID -t expim-test/app:analyst-dev .
 ```
 
-Тесты (`test/`) запускают ExUnit с временной SQLite и встроенным двойником API; они покрывают расчёты, оба вида приёмки, доступ, LiveView-экраны, состояния ИИ-аналитика и повтор после сбоя, проверку ответа, сброс демо, запоздалые ответы и обновление базы прежней версии.
+Тесты (`test/`) запускают ExUnit с временной SQLite и встроенным двойником API; они покрывают расчёты, оба вида приёмки, доступ, LiveView-экраны, состояния ИИ-аналитика, частичный результат и повтор, перезапуск, проверку ответа по товарам, сброс демо, запоздалые ответы и обновление базы прежней версии.
 
 ## Устройство
 
 - `lib/expim/demo_data.ex`, `lib/expim/sales.ex`, `lib/expim/forecast.ex` — демоданные с ценами и акциями, расчёт денег по дням и периодам, прогноз и расчёт закупки.
 - `lib/expim/inventory.ex` — приёмки, повтор анализа и сброс демо в транзакциях SQLite.
-- `lib/expim/analyst*.ex` — системный промпт из одного источника, фоновый запуск, HTTP-клиент с общим пределом времени, проверка JSON и чисел/дат.
+- `lib/expim/analyst*.ex` — системный промпт из одного источника и короткая сводка для модели, фоновый запуск, HTTP-клиент с общим пределом времени, отдельная проверка вывода по каждому товару.
 - `lib/expim_web/` — вход, единый LiveView трёх экранов, компоненты и разметка.
 - `priv/repo/migrations/` — таблицы приёмок и анализов; уникальный ключ операции защищает от дублей.
 - `priv/static/` — стили по образцу `storybook/expim-seller.html`, клиентские обработчики, шрифт Inter и лицензия `Inter-LICENSE.txt`.

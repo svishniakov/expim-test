@@ -25,20 +25,21 @@ defmodule ExpimWeb.SettingsLiveTest do
     assert html =~ "Настройки ИИ-аналитика"
     assert html =~ "Только для чтения"
     assert html =~ "Системный промпт"
-    assert html =~ Analyst.system_prompt()
+    assert html =~ Plug.HTML.html_escape(Analyst.system_prompt())
     assert html =~ "Роль"
     assert html =~ "ИИ-аналитик"
-    assert html =~ "Приоритеты"
+    assert html =~ "Что проверяет ИИ-аналитик"
 
     assert html =~
-             String.trim(
-               "Сначала ближайшая нехватка товара и маржа под риском. Затем лишний запас и неопределённость прогноза."
-             )
+             "По каждому товару: хватит ли запаса до поставки, что влияет на спрос и что делать с заказом."
+
+    refute html =~ "лишний запас"
+    refute html =~ "неопределённость прогноза"
 
     assert html =~ "Что получает ИИ-аналитик"
-    assert html =~ "По каждому аромату передаём продажи по площадкам за два периода"
+    assert html =~ "По каждому аромату передаём средние продажи в день за два периода"
     assert html =~ "Запас и закупки"
-    assert html =~ "Остатки, даты и объёмы заказов и поступлений"
+    assert html =~ "Запас на складе, размер заказа, принятое из него и остаток в пути."
     assert html =~ "Прогноз"
     assert html =~ "Когда обновляется анализ"
     assert html =~ "Просмотр и повторная отправка той же приёмки не расходуют запросы."
@@ -46,7 +47,7 @@ defmodule ExpimWeb.SettingsLiveTest do
     assert html =~
              "ИИ-аналитик автоматически получает только сводные демоданные. Каждый запрос может быть платным."
 
-    assert html =~ "Последний анализ"
+    assert html =~ "Последний полный анализ"
     assert html =~ "Актуален"
     assert html =~ ~r/Подготовлен · \d{2}\.\d{2}\.\d{4} в \d{2}:\d{2} по Москве/
     assert html =~ "Остатки на 23.12.2026"
@@ -111,7 +112,7 @@ defmodule ExpimWeb.SettingsLiveTest do
     assert product_html =~ "Обновлено #{String.trim(settings_time)} МСК"
     assert product_html =~ "Приняли 100\u00a0шт. сверх заказа"
     assert product_html =~ "Есть риск дефицита"
-    assert product_html =~ "410 шт. до начала продаж 27.12"
+    assert product_html =~ "410\u00a0шт. из 600\u00a0шт. в пути, к утру 27 декабря"
     assert FakeApi.count() == 1
   end
 
@@ -200,8 +201,8 @@ defmodule ExpimWeb.SettingsLiveTest do
 
     product_html = wait_render(product, "Риска дефицита нет")
     assert product_html =~ "Приняли 600\u00a0шт. сверх заказа"
-    assert product_html =~ "при ожидаемом спросе"
-    assert product_html =~ "останется 190\u00a0шт."
+    assert product_html =~ "Запаса хватает до поставки, спрос ровный."
+    assert product_html =~ "останется <b>190\u00a0шт."
     refute product_html =~ "не хватит 410"
 
     snapshot = Inventory.snapshot()
