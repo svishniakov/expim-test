@@ -10,7 +10,7 @@ defmodule ExpimWeb.AuthTest do
     assert html =~ "Логин"
     assert html =~ "Пароль"
     assert html =~ "Войти"
-    refute html =~ "Демоданные"
+    refute html =~ "Демо ·"
   end
 
   test "wrong password shows error and keeps access closed", %{conn: conn} do
@@ -33,8 +33,8 @@ defmodule ExpimWeb.AuthTest do
 
     conn = get(recycle(conn), "/summary")
     html = html_response(conn, 200)
-    assert html =~ "Демоданные"
-    assert html =~ "На начало 23.12.2026"
+    assert html =~ "Демо · 23 декабря 2026"
+    assert html =~ "23 ноября – 22 декабря"
     assert html =~ "Сводка"
   end
 

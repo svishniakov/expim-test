@@ -38,33 +38,48 @@ defmodule Expim.Format do
     end
   end
 
-  def signed_int(value) when is_integer(value) do
-    if value > 0, do: "+" <> int(value), else: int(value)
+  @months ~w(января февраля марта апреля мая июня июля августа сентября октября ноября декабря)
+
+  @doc "Money for screens. Non-breaking spaces keep the number on one line."
+  def rub(value), do: unbreakable(num(value) <> " ₽")
+
+  @doc "Units for screens. Non-breaking spaces keep the number on one line."
+  def qty(value), do: unbreakable(num(value) <> " шт.")
+
+  defp unbreakable(text), do: String.replace(text, " ", "\u00a0")
+
+  def plural(count, one, few, many) do
+    cond do
+      rem(count, 100) in 11..14 -> many
+      rem(count, 10) == 1 -> one
+      rem(count, 10) in 2..4 -> few
+      true -> many
+    end
   end
 
-  def duration(days) when is_number(days) and days > 0 do
-    value = days * 1.0
-    rounded = Float.round(value, 2)
-    integer = Float.round(value, 6) == trunc(Float.round(value, 6))
-
-    form =
-      if not integer do
-        "дня"
-      else
-        n = trunc(Float.round(value, 6))
-        rem100 = rem(n, 100)
-        rem10 = rem(n, 10)
-
-        cond do
-          rem100 in 11..14 -> "дней"
-          rem10 == 1 -> "день"
-          rem10 in 2..4 -> "дня"
-          true -> "дней"
-        end
-      end
-
-    num(rounded) <> " " <> form
+  @doc "22 декабря"
+  def day_month(offset) do
+    date = date_from_offset(offset)
+    "#{date.day} #{month_name(date)}"
   end
+
+  @doc "22 дек"
+  def day_month_short(offset) do
+    date = date_from_offset(offset)
+    "#{date.day} #{String.slice(month_name(date), 0, 3)}"
+  end
+
+  @doc "9–22 декабря, 23 ноября – 22 декабря"
+  def day_range(from, to) do
+    first = date_from_offset(from)
+    last = date_from_offset(to)
+
+    if first.month == last.month,
+      do: "#{first.day}–#{day_month(to)}",
+      else: "#{day_month(from)} – #{day_month(to)}"
+  end
+
+  defp month_name(date), do: Enum.at(@months, date.month - 1)
 
   def short_date(%Date{} = date) do
     Calendar.strftime(date, "%d.%m")

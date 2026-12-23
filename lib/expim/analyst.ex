@@ -8,7 +8,7 @@ defmodule Expim.Analyst do
   require Logger
 
   @stages ~w(http response structure validation forecast config internal)a
-  @codes ~w(http_status transport_error task_exit timeout client_exception empty_body whitespace_body invalid_envelope_json invalid_envelope finish_length unexpected_finish_reason invalid_content empty_content whitespace_content truncated_json invalid_json non_object_json invalid_response invalid_products product_count product_id duplicate_product invalid_product_entry missing_field invalid_field_type empty_field field_mismatch bad_number bad_date other_scenario_fact bad_action missing_deficit_mention missing_shortage_date repeats_risk unexpected_comment exception no_key)a
+  @codes ~w(http_status transport_error task_exit timeout client_exception empty_body whitespace_body invalid_envelope_json invalid_envelope finish_length unexpected_finish_reason invalid_content empty_content whitespace_content truncated_json invalid_json non_object_json invalid_response invalid_products product_count product_id duplicate_product invalid_product_entry missing_field invalid_field_type empty_field field_mismatch bad_number bad_date other_scenario_fact bad_action missing_deficit_mention missing_shortage_date repeats_risk unexpected_comment order_complete exception no_key)a
   @fields ~w(response products verdict action_kind deficit leftover risk expedite_qty first_shortage basis action changes summary_comment)a
   @finish_reasons ~w(stop length content_filter tool_calls insufficient_system_resource unknown other)a
 
@@ -70,6 +70,8 @@ defmodule Expim.Analyst do
 
       case Client.complete(payload) do
         {:ok, response, meta} ->
+          Expim.Inventory.broadcast_checking(analysis.id)
+
           case Validator.validate_detailed(response, payload) do
             {:ok, result} ->
               finish(analysis.id, "ready", nil, result)

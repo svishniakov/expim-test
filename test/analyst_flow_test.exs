@@ -70,7 +70,7 @@ defmodule Expim.AnalystFlowTest do
       refute Map.has_key?(white["sales"], "weekly_totals")
       assert Enum.map(white["sales"]["weekly_dynamics"], & &1["total"]) == [259, 273, 287, 301]
       assert Enum.map(white["sales"]["weekly_dynamics"], & &1["avg_daily"]) == [37, 39, 41, 43]
-      assert Enum.map(vanilla["sales"]["weekly_dynamics"], & &1["total"]) == [140, 140, 140, 220]
+      assert Enum.map(vanilla["sales"]["weekly_dynamics"], & &1["total"]) == [165, 140, 170, 260]
       assert Enum.map(bergamot["sales"]["weekly_dynamics"], & &1["total"]) == [105, 105, 105, 105]
 
       for product <- data["products"] do
@@ -200,7 +200,7 @@ defmodule Expim.AnalystFlowTest do
 
     snapshot = Inventory.snapshot()
     assert snapshot.current_analysis.id == fresh_analysis.id
-    assert snapshot.totals.stock == 1500
+    assert snapshot.totals.stock == 1405
     result = Inventory.result_for(snapshot, "white_musk")
     assert result["verdict"] == "Риска дефицита нет"
     assert result["leftover"] == 90
@@ -225,7 +225,7 @@ defmodule Expim.AnalystFlowTest do
     assert same.id == receipt_analysis.id
     assert FakeApi.count() == 2
     snapshot = Inventory.snapshot()
-    assert snapshot.totals.stock == 1500
+    assert snapshot.totals.stock == 1405
     assert length(snapshot.receipts) == 1
     assert Inventory.result_for(snapshot, "white_musk")["leftover"] == 90
   end
@@ -278,7 +278,7 @@ defmodule Expim.AnalystFlowTest do
 
   test "prompt rules cover no-risk nulls and the all-zero deficit scenario" do
     payload =
-      Inventory.build_payload(%{"white_musk" => 720, "black_vanilla" => 420, "bergamot" => 360})
+      Inventory.build_payload(%{"white_musk" => 720, "black_vanilla" => 325, "bergamot" => 360})
 
     body = Analyst.request_body(payload)
     [_system, user] = body["messages"]

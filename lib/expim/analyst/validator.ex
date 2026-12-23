@@ -24,6 +24,10 @@ defmodule Expim.Analyst.Validator do
     "остаток"
   ]
 
+  @order_advice_regex ~r/ускор|перенес|перенест|перенёс|перенос|(?:остав(?:ить|ьте|ляйте|лять|ляем|им)|сохран(?:ить|ите|яйте|ять))[^.!?;:,\n]*(?:заказ|поставк|парти)|(?:заказ|поставк|парти)[^.!?;:,\n]*(?:остав(?:ить|ьте|ляйте|лять|ляем|им)|без изменени)/iu
+
+  @negation_regex ~r/(?<!\p{L})(?:не\s+(?:нужно|надо|нужен|нужна|требуется|требуются|следует|стоит|придется|придётся)|не\s+(?:ускоряйте|переносите)|нечего|незачем|нет\s+(?:необходимости|смысла|нужды))(?!\p{L})/iu
+
   @number_regex ~r/(?<!\d)-?\d+(?:[ \x{00A0}\x{202F}]\d{3})*(?:[.,]\d+)?/u
 
   @month_numbers %{
@@ -174,6 +178,7 @@ defmodule Expim.Analyst.Validator do
          :ok <- validate_general_text(response["changes"], facts, product_id, :changes),
          :ok <-
            validate_action_or_comment(response, selected, facts, risk_product?, product_id),
+         :ok <- validate_complete_order(response["action"], payload_product, product_id),
          {:ok, comment} <- normalize_comment(response, risk_product?) do
       {:ok,
        %{
@@ -308,6 +313,22 @@ defmodule Expim.Analyst.Validator do
 
   defp validate_action_or_comment(response, _selected, facts, false, product_id) do
     validate_general_text(response["action"], facts, product_id, :action)
+  end
+
+  defp validate_complete_order(action, payload_product, product_id) do
+    complete? = get_in(payload_product, ["purchases", "order_in_transit"]) == 0
+
+    if complete? and order_advice?(action),
+      do: error(:validation, :order_complete, product_id, :action, :bad_action),
+      else: :ok
+  end
+
+  defp order_advice?(text) do
+    text
+    |> String.split(~r/[.!?;:,\n]|\s(?:но|а)\s/u, trim: true)
+    |> Enum.any?(fn clause ->
+      Regex.match?(@order_advice_regex, clause) and not Regex.match?(@negation_regex, clause)
+    end)
   end
 
   defp strict_tokens(text, facts, product_id, field) do
@@ -509,7 +530,11 @@ defmodule Expim.Analyst.Validator do
     current = stats["current_period"]
     previous_typical = previous["typical_day"]
     current_typical = current["typical_day"]
-    promo = stats["promo"]
+    promos = stats["promos"] || []
+    pricing = payload_product["pricing"] || %{}
+
+    promo_numbers =
+      Enum.flat_map(promos, &[&1["total_units"], &1["ozon"], &1["wildberries"]])
 
     weekly_dynamics = stats["weekly_dynamics"] || []
 
@@ -541,9 +566,7 @@ defmodule Expim.Analyst.Validator do
         current_typical["wildberries"],
         current_typical["total"],
         weekly_numbers,
-        promo && promo["total_units"],
-        promo && promo["ozon"],
-        promo && promo["wildberries"],
+        promo_numbers,
         28
       ]
       |> List.flatten()
@@ -570,11 +593,19 @@ defmodule Expim.Analyst.Validator do
            purchases["received"],
            purchases["sold"],
            purchases["order_in_transit"],
+           purchases["order_size"],
+           purchases["received_from_order"],
+           purchases["received_extra"],
            payload_product["margin_per_unit"],
+           pricing["price_today"],
+           pricing["regular_price"],
+           pricing["purchase_cost"],
+           pricing["fees_and_delivery"],
            15,
            9,
            6
-         ])
+         ] ++ Enum.map(promos, & &1["price"]))
+      |> reject_nil()
       |> Enum.map(&number_key/1)
 
     base_numbers = MapSet.new(base_values ++ pct_values ++ past_numbers)
@@ -596,6 +627,7 @@ defmodule Expim.Analyst.Validator do
           "07.01"
         ] ++
           Enum.flat_map(weekly_dynamics, fn week -> [week["from"], week["to"]] end) ++
+          Enum.map(promos, & &1["date"]) ++
           past_dates
       )
 
@@ -644,7 +676,12 @@ defmodule Expim.Analyst.Validator do
 
   defp other_scenario_numbers(payload_product, selected) do
     other_scenarios = other_scenarios(payload_product, selected)
-    transit_quantity = get_in(payload_product, ["purchases", "order_in_transit"])
+
+    order_quantities =
+      Enum.map(
+        ["order_in_transit", "order_size"],
+        &get_in(payload_product, ["purchases", &1])
+      )
 
     fields = [
       {"demand", ["спрос", "прогноз"]},
@@ -659,7 +696,7 @@ defmodule Expim.Analyst.Validator do
         is_integer(value),
         value > 0,
         value != selected[field],
-        value != transit_quantity do
+        value not in order_quantities do
       {Integer.to_string(value), markers}
     end
     |> Enum.uniq()

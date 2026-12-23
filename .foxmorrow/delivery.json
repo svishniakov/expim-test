@@ -1,1 +1,10 @@
-.foxmorrow/delivery.json
+{
+  "model": "single-branch",
+  "merge": "push",
+  "environments": [
+    {
+      "name": "demo",
+      "deploy": "manual"
+    }
+  ]
+}
