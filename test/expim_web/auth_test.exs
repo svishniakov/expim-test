@@ -70,6 +70,7 @@ defmodule ExpimWeb.AuthTest do
 
   test "logout button navigates to logout and clears session" do
     token = Ecto.UUID.generate()
+    old_conn = authed_conn(build_conn(), token)
     conn = authed_conn(build_conn(), token)
     assert {:ok, view, _html} = live(conn, "/summary")
 
@@ -77,5 +78,18 @@ defmodule ExpimWeb.AuthTest do
 
     conn = get(recycle(conn), "/logout")
     assert redirected_to(conn) == "/login"
+    assert redirected_to(get(old_conn, "/summary")) == "/login"
+  end
+
+  test "old session cookie cannot be replayed after logout" do
+    token = Ecto.UUID.generate()
+    old_conn = authed_conn(build_conn(), token)
+    logout_conn = get(authed_conn(build_conn(), token), "/logout")
+    assert redirected_to(logout_conn) == "/login"
+
+    assert redirected_to(get(old_conn, "/summary")) == "/login"
+    assert redirected_to(get(old_conn, "/products/white_musk")) == "/login"
+    assert redirected_to(get(old_conn, "/settings")) == "/login"
+    assert {:error, {:redirect, %{to: "/login"}}} = live(old_conn, "/summary")
   end
 end

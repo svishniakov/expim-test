@@ -138,7 +138,7 @@ defmodule Expim.AnalystValidatorTest do
 
     bad_date =
       update_product(response, "white_musk", fn product ->
-        Map.put(product, "changes", "Ожидаемый дефицит наступит 31.12.")
+        Map.put(product, "changes", "Ожидаемый дефицит наступит 29.12.")
       end)
 
     assert {:error, :bad_fact} = Validator.validate(bad_date, payload)
@@ -272,5 +272,134 @@ defmodule Expim.AnalystValidatorTest do
     assert white["summary_comment"] == nil
     assert white["basis"] =~ "90 шт."
     assert white["basis"] =~ "0 ₽"
+  end
+
+  test "numbers before punctuation are extracted and still validated" do
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    for {field, text} <- [
+          {"basis", "Не хватит 380, нехватка начнётся 27.12."},
+          {"basis", "Не хватит 380."},
+          {"action", "Уточните у поставщика досрочную поставку, нужно 380."},
+          {"summary_comment",
+           "Уже 27.12 не хватит 410 шт. Узнайте, можно ли получить 380, пока есть время."}
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
+
+      assert {:error, _} = Validator.validate(mutated, payload),
+             "expected rejection for #{field}: #{text}"
+    end
+
+    correct_comment =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "summary_comment", "С 27.12 не хватит 410. Уточните досрочную доставку.")
+      end)
+
+    assert {:ok, _} = Validator.validate(correct_comment, payload)
+
+    correct_action =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "action", "Нужно 410, до начала продаж 27.12.")
+      end)
+
+    assert {:ok, _} = Validator.validate(correct_action, payload)
+
+    correct_basis =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "basis", "Не хватит 410, первая нехватка 27.12.")
+      end)
+
+    assert {:ok, _} = Validator.validate(correct_basis, payload)
+
+    for text <- ["Дефицит 410,5 шт. до 27.12.", "Дефицит 410.5 шт. до 27.12."] do
+      decimal = update_product(response, "white_musk", &Map.put(&1, "basis", text))
+      assert {:error, :bad_fact} = Validator.validate(decimal, payload)
+    end
+  end
+
+  test "dates with month names are parsed and validated in all three fields" do
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    for {field, text} <- [
+          {"basis", "Не хватит 410 шт., нехватка начнётся 28 декабря."},
+          {"action", "Получить 410 шт. до 28 декабря, первая нехватка 27.12."},
+          {"summary_comment", "Не хватит 410 шт. с 27.12. Получите партию до 28 декабря."}
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, field, text))
+
+      assert {:error, _} = Validator.validate(mutated, payload),
+             "expected rejection for #{field}: #{text}"
+    end
+
+    correct =
+      response
+      |> update_product("white_musk", fn product ->
+        Map.merge(product, %{
+          "summary_comment" => "27 декабря не хватит 410 шт. Уточните досрочную доставку.",
+          "action" => "Получить 410 шт. до 27 декабря.",
+          "basis" => "Не хватит 410 шт., первая нехватка 27 декабря."
+        })
+      end)
+
+    assert {:ok, _} = Validator.validate(correct, payload)
+  end
+
+  test "strict rules for comment and action match the prompt restrictions" do
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    stock_comment =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "summary_comment", "На складе 220 шт., 27.12 не хватит 410 шт.")
+      end)
+
+    assert {:error, :bad_fact} = Validator.validate(stock_comment, payload)
+
+    date_action =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "action", "Сегодня, 23.12, уточните доставку 410 шт. до 27.12.")
+      end)
+
+    assert {:error, :bad_fact} = Validator.validate(date_action, payload)
+
+    stock_basis =
+      update_product(response, "white_musk", fn product ->
+        Map.put(
+          product,
+          "basis",
+          "На складе 220 шт. при спросе 630 шт., дефицит 410 шт., маржа 350 ₽, риск 143 500 ₽."
+        )
+      end)
+
+    assert {:ok, _} = Validator.validate(stock_basis, payload)
+  end
+
+  test "weekly dynamics and previous typical day are valid facts" do
+    {payload, response} =
+      response_for(%{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360})
+
+    basis =
+      update_product(response, "white_musk", fn product ->
+        Map.put(
+          product,
+          "basis",
+          "Продажи выросли: типичный день был 22, сейчас 28; недели 259, 273, 287, 301; дефицит 510 шт., риск 178 500 ₽."
+        )
+      end)
+
+    assert {:ok, _} = Validator.validate(basis, payload)
+
+    comment =
+      update_product(response, "white_musk", fn product ->
+        Map.put(
+          product,
+          "summary_comment",
+          "Продажи выросли: 259, 273, 287, 301 шт. за недели. Уже 25.12 не хватит 510 шт."
+        )
+      end)
+
+    assert {:ok, _} = Validator.validate(comment, payload)
   end
 end

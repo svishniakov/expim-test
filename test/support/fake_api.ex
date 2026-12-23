@@ -239,7 +239,7 @@ defmodule Expim.Test.FakeApi do
 
       "bad_date" ->
         update_first(response, fn product ->
-          Map.put(product, "basis", "Первая нехватка 31.12, ожидаемый спрос 630 шт.")
+          Map.put(product, "basis", "Первая нехватка 29.12, ожидаемый спрос 630 шт.")
         end)
 
       "bad_structured_number" ->

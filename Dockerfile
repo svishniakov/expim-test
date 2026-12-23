@@ -31,7 +31,7 @@ COPY config ./config
 COPY lib ./lib
 COPY priv ./priv
 COPY rel ./rel
-RUN mix compile --warnings-as-errors && mix release --overwrite
+RUN mix compile --warnings-as-errors && mix release --overwrite && rm -f _build/prod/rel/expim/releases/COOKIE
 
 FROM debian:trixie-slim AS app
 ENV LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_ALL=en_US.UTF-8 MIX_ENV=prod

@@ -1,7 +1,7 @@
 defmodule Expim.ForecastTest do
   use ExUnit.Case, async: true
 
-  alias Expim.{DemoData, Forecast, Format, Inventory}
+  alias Expim.{Clock, DemoData, Forecast, Format, Inventory}
 
   test "base stocks explain the morning 23.12 balance" do
     stocks = Inventory.base_stocks()
@@ -133,5 +133,38 @@ defmodule Expim.ForecastTest do
     assert Format.duration(18) == "18 дней"
     assert Format.duration(5.5) == "5,5 дня"
     assert Format.duration(21) == "21 день"
+  end
+
+  test "stats include previous typical day and weekly dynamics for every product" do
+    white = Forecast.stats(DemoData.product("white_musk"))
+    vanilla = Forecast.stats(DemoData.product("black_vanilla"))
+    bergamot = Forecast.stats(DemoData.product("bergamot"))
+
+    assert {white.previous_typical_ozon, white.previous_typical_wb, white.previous_typical_total} ==
+             {22, 10, 32}
+
+    assert {white.typical_ozon, white.typical_wb, white.typical_total} == {28, 12, 40}
+
+    assert Enum.map(white.weekly_dynamics, & &1.total) == [259, 273, 287, 301]
+    assert Enum.map(white.weekly_dynamics, & &1.avg_daily) == [37.0, 39.0, 41.0, 43.0]
+    assert Enum.map(white.weekly_dynamics, & &1.ozon) == [175, 189, 203, 217]
+    assert Enum.map(white.weekly_dynamics, & &1.wildberries) == [84, 84, 84, 84]
+    assert Enum.sum(Enum.map(white.weekly_dynamics, & &1.total)) == 1120
+
+    assert Enum.map(vanilla.weekly_dynamics, & &1.total) == [140, 140, 140, 220]
+    assert Enum.map(vanilla.weekly_dynamics, & &1.ozon) == [84, 84, 84, 132]
+    assert Enum.map(vanilla.weekly_dynamics, & &1.wildberries) == [56, 56, 56, 88]
+    assert Enum.sum(Enum.map(vanilla.weekly_dynamics, & &1.total)) == 640
+    assert Enum.at(vanilla.weekly_dynamics, 3).avg_daily == 220 / 7
+
+    assert Enum.map(bergamot.weekly_dynamics, & &1.total) == [105, 105, 105, 105]
+    assert Enum.map(bergamot.weekly_dynamics, & &1.avg_daily) == [15.0, 15.0, 15.0, 15.0]
+    assert Enum.sum(Enum.map(bergamot.weekly_dynamics, & &1.total)) == 420
+  end
+
+  test "journal time uses Moscow time and changes day at midnight MSK" do
+    assert Clock.format_journal(~U[2026-12-23 21:30:00Z]) == "24.12.2026, 00:30"
+    assert Clock.format_datetime(~U[2026-12-23 21:30:00Z]) == "24.12.2026 в 00:30"
+    assert Clock.format_journal(~U[2026-12-23 20:59:00Z]) == "23.12.2026, 23:59"
   end
 end
