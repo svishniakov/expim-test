@@ -1,0 +1,12 @@
+/_build/
+/cover/
+/deps/
+/doc/
+/.fetch
+erl_crash.dump
+*.ez
+/tmp/
+expim-*.tar
+priv/*.db
+priv/*.db-shm
+priv/*.db-wal

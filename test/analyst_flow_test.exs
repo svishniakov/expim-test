@@ -1,0 +1,202 @@
+defmodule Expim.AnalystFlowTest do
+  use Expim.DataCase
+
+  alias Expim.{Analysis, Analyst, Inventory, Repo}
+  alias Expim.Test.FakeApi
+
+  defp sync!, do: Application.put_env(:expim, :analyst_sync, true)
+  defp async!, do: Application.put_env(:expim, :analyst_sync, false)
+
+  defp clear_analyses do
+    Repo.delete_all(Analysis)
+  end
+
+  test "request body has exact system prompt, one summary for three products and no secrets" do
+    sync!()
+    assert {:ok, _} = Analyst.bootstrap()
+    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "body-op")
+
+    requests = FakeApi.requests()
+    assert length(requests) == 2
+
+    for request <- requests do
+      body = request["body"]
+      refute is_nil(body)
+      assert body["model"] == "deepseek-flash"
+      assert body["stream"] == false
+      assert body["response_format"] == %{"type" => "json_object"}
+      assert body["reasoning_effort"] == "low"
+      assert is_integer(body["max_tokens"]) and body["max_tokens"] > 0
+
+      [system, user] = body["messages"]
+      assert system["role"] == "system"
+      assert system["content"] == Analyst.system_prompt()
+      assert user["role"] == "user"
+      assert user["content"] =~ "ДАННЫЕ_JSON:"
+
+      data = FakeApi.extract_data(body)
+      assert length(data["products"]) == 3
+      assert Enum.map(data["products"], & &1["id"]) == ["white_musk", "black_vanilla", "bergamot"]
+      refute Map.has_key?(data, "journal")
+      refute Map.has_key?(data, "receipts")
+
+      raw_body = Jason.encode!(body)
+      refute raw_body =~ "test-api-key"
+      refute raw_body =~ "\"secret\""
+      refute raw_body =~ "operation_key"
+      refute raw_body =~ "\"login\""
+      refute raw_body =~ "\"password\""
+    end
+  end
+
+  test "API failures produce unavailable or invalid verdicts and distinct states" do
+    sync!()
+    Application.put_env(:expim, :api_timeout_ms, 300)
+    on_exit(fn -> Application.put_env(:expim, :api_timeout_ms, 500) end)
+
+    cases = [
+      {"error", "unavailable"},
+      {"disconnect", "unavailable"},
+      {"empty", "invalid"},
+      {"empty_content", "invalid"},
+      {"truncated", "invalid"},
+      {"incomplete", "invalid"},
+      {"bad_verdict", "invalid"},
+      {"bad_action_kind", "invalid"},
+      {"bad_number", "invalid"},
+      {"bad_date", "invalid"}
+    ]
+
+    for {mode, expected} <- cases do
+      clear_analyses()
+      FakeApi.reset()
+      FakeApi.set_mode(%{"mode" => mode})
+
+      assert {:ok, %{analysis: analysis}} = Analyst.bootstrap(),
+             "bootstrap failed in mode #{mode}"
+
+      assert analysis.status == expected,
+             "mode #{mode} expected #{expected}, got #{analysis.status}"
+
+      snapshot = Inventory.snapshot()
+      assert snapshot.status == String.to_atom(expected)
+      assert is_binary(Inventory.status_message(snapshot.status))
+    end
+
+    clear_analyses()
+    FakeApi.reset()
+    FakeApi.set_mode(%{"mode" => "drip", "delay_ms" => 600})
+    started = System.monotonic_time(:millisecond)
+    assert {:ok, %{analysis: analysis}} = Analyst.bootstrap()
+    elapsed = System.monotonic_time(:millisecond) - started
+    assert analysis.status == "unavailable"
+    assert elapsed < 590
+    wait_until(fn -> FakeApi.completed() >= 1 end, 2_000)
+  end
+
+  test "late receipt response from previous receipt does not replace fresh state" do
+    sync!()
+    assert {:ok, _} = Analyst.bootstrap()
+    FakeApi.reset()
+    async!()
+    FakeApi.set_mode(%{"mode" => "delay", "delay_ms" => 400})
+
+    assert {:ok, %{analysis: old_analysis}} =
+             Inventory.create_receipt("white_musk", 100, "late-1")
+
+    wait_until(fn -> FakeApi.count() >= 1 end)
+
+    FakeApi.set_mode(%{"mode" => "correct"})
+
+    assert {:ok, %{analysis: fresh_analysis}} =
+             Inventory.create_receipt("white_musk", 10, "late-2")
+
+    wait_until(fn -> Repo.get(Analysis, fresh_analysis.id).status == "ready" end)
+
+    wait_until(fn -> Repo.get(Analysis, old_analysis.id).status == "ready" end, 3_000)
+
+    snapshot = Inventory.snapshot()
+    assert snapshot.current_analysis.id == fresh_analysis.id
+    result = Inventory.result_for(snapshot, "white_musk")
+    assert result["deficit"] == 400
+    assert result["summary_comment"] =~ "400"
+    refute result["summary_comment"] =~ "410"
+  end
+
+  test "late response from restored receipt cannot appear after new receipt 600" do
+    sync!()
+    assert {:ok, _} = Analyst.bootstrap()
+    FakeApi.reset()
+    async!()
+    FakeApi.set_mode(%{"mode" => "delay", "delay_ms" => 400})
+
+    assert {:ok, %{analysis: deleted_analysis}} =
+             Inventory.create_receipt("white_musk", 100, "restore-late-1")
+
+    wait_until(fn -> FakeApi.count() >= 1 end)
+    assert {:ok, _} = Inventory.restore_demo()
+    assert Repo.get(Analysis, deleted_analysis.id) == nil
+
+    FakeApi.set_mode(%{"mode" => "correct"})
+
+    assert {:ok, %{analysis: fresh_analysis}} =
+             Inventory.create_receipt("white_musk", 600, "restore-late-2")
+
+    wait_until(fn -> Repo.get(Analysis, fresh_analysis.id).status == "ready" end)
+    wait_until(fn -> FakeApi.completed() >= 2 end, 3_000)
+    Process.sleep(50)
+
+    assert Repo.get(Analysis, deleted_analysis.id) == nil
+    assert FakeApi.count() == 2
+    last_body = FakeApi.requests() |> List.last() |> Map.get("body")
+    last_data = FakeApi.extract_data(last_body)
+    assert Enum.find(last_data["products"], &(&1["id"] == "white_musk"))["stock"] == 720
+
+    snapshot = Inventory.snapshot()
+    assert snapshot.current_analysis.id == fresh_analysis.id
+    assert snapshot.totals.stock == 1500
+    result = Inventory.result_for(snapshot, "white_musk")
+    assert result["verdict"] == "Риска дефицита нет"
+    assert result["leftover"] == 90
+  end
+
+  test "default request timeout is 120 seconds" do
+    Application.delete_env(:expim, :api_timeout_ms)
+    on_exit(fn -> Application.put_env(:expim, :api_timeout_ms, 500) end)
+    assert Expim.Analyst.Client.timeout_ms() == 120_000
+  end
+
+  test "restart with ready analysis makes no new request and preserves state" do
+    sync!()
+    assert {:ok, _} = Analyst.bootstrap()
+
+    assert {:ok, %{analysis: receipt_analysis}} =
+             Inventory.create_receipt("white_musk", 600, "restart-op")
+
+    assert FakeApi.count() == 2
+
+    assert {:ok, %{created: false, analysis: same}} = Analyst.bootstrap()
+    assert same.id == receipt_analysis.id
+    assert FakeApi.count() == 2
+    snapshot = Inventory.snapshot()
+    assert snapshot.totals.stock == 1500
+    assert length(snapshot.receipts) == 1
+    assert Inventory.result_for(snapshot, "white_musk")["leftover"] == 90
+  end
+
+  test "restore with changed demo facts sends exactly one new request" do
+    sync!()
+    assert {:ok, %{analysis: baseline}} = Analyst.bootstrap()
+
+    baseline
+    |> Ecto.Changeset.change(state_key: "old-fingerprint")
+    |> Repo.update!()
+
+    FakeApi.reset()
+    assert {:ok, %{analysis: fresh, created: true}} = Inventory.restore_demo()
+    assert fresh.status == "ready"
+    assert fresh.id != baseline.id
+    assert FakeApi.count() == 1
+    assert Inventory.snapshot().current_analysis.id == fresh.id
+  end
+end

@@ -1,0 +1,399 @@
+defmodule Expim.Analyst.Validator do
+  @moduledoc false
+
+  @risk_verdict "Есть риск дефицита"
+  @no_risk_verdict "Риска дефицита нет"
+
+  @date_regex ~r/(?<!\d)(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])(?:\.(?:19|20)\d{2})?(?!\d)/u
+  @number_regex ~r/(?<![\d.,])\d+(?:[ \x{00A0}\x{202F}]\d{3})*(?:[.,]\d+)?(?![\d.,])/u
+
+  def validate(response, payload) when is_map(response) and is_map(payload) do
+    expected_payload_products = Map.get(payload, "products", [])
+
+    with {:ok, response_products} <- extract_products(response),
+         :ok <- validate_ids(response_products, expected_payload_products),
+         {:ok, result} <- validate_all(response_products, expected_payload_products) do
+      {:ok, result}
+    end
+  end
+
+  def validate(_response, _payload), do: {:error, :invalid}
+
+  defp extract_products(response) do
+    case Map.get(response, "products") do
+      list when is_list(list) -> {:ok, list}
+      _ -> {:error, :incomplete}
+    end
+  end
+
+  defp validate_ids(response_products, payload_products) do
+    expected = Enum.map(payload_products, & &1["id"])
+    actual = Enum.map(response_products, &if(is_map(&1), do: &1["id"], else: nil))
+
+    cond do
+      length(actual) != length(expected) -> {:error, :incomplete}
+      Enum.any?(actual, &is_nil/1) -> {:error, :incomplete}
+      length(Enum.uniq(actual)) != length(actual) -> {:error, :incomplete}
+      MapSet.new(actual) != MapSet.new(expected) -> {:error, :incomplete}
+      true -> :ok
+    end
+  end
+
+  defp validate_all(response_products, payload_products) do
+    Enum.reduce_while(payload_products, {:ok, %{}}, fn payload_product, {:ok, acc} ->
+      response_product = Enum.find(response_products, &(&1["id"] == payload_product["id"]))
+
+      case validate_product(response_product, payload_product) do
+        {:ok, verdict} -> {:cont, {:ok, Map.put(acc, payload_product["id"], verdict)}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp validate_product(response, payload_product) when is_map(response) do
+    selected = get_in(payload_product, ["forecast", "selected"])
+    deficit = selected["deficit"]
+    risk_product? = deficit > 0
+    expected_verdict = if risk_product?, do: @risk_verdict, else: @no_risk_verdict
+    expected_action_kind = if risk_product?, do: "expedite", else: "keep"
+    expected_first = selected["first_shortage"]
+    expected_expedite = if risk_product?, do: deficit, else: 0
+
+    facts = build_facts(payload_product, selected)
+
+    with :ok <- check_equal(response["verdict"], expected_verdict, :verdict),
+         :ok <- check_equal(response["action_kind"], expected_action_kind, :action_kind),
+         :ok <- check_equal(response["deficit"], deficit, :deficit),
+         :ok <- check_equal(response["leftover"], selected["leftover"], :leftover),
+         :ok <- check_equal(response["risk"], selected["risk"], :risk),
+         :ok <- check_equal(response["expedite_qty"], expected_expedite, :expedite_qty),
+         :ok <- check_first_shortage(response, expected_first),
+         :ok <- check_text(response["basis"]),
+         :ok <- check_text(response["action"]),
+         :ok <- check_text(response["changes"]),
+         :ok <- check_comment_presence(response, risk_product?),
+         :ok <- validate_general_text(response["basis"], facts),
+         :ok <- validate_general_text(response["changes"], facts),
+         :ok <- validate_action_or_comment(response, selected, facts, risk_product?),
+         {:ok, comment} <- normalize_comment(response, risk_product?) do
+      {:ok,
+       %{
+         "verdict" => response["verdict"],
+         "action_kind" => response["action_kind"],
+         "deficit" => response["deficit"],
+         "leftover" => response["leftover"],
+         "first_shortage" => response["first_shortage"],
+         "risk" => response["risk"],
+         "expedite_qty" => response["expedite_qty"],
+         "basis" => response["basis"],
+         "action" => response["action"],
+         "changes" => response["changes"],
+         "summary_comment" => comment
+       }}
+    end
+  end
+
+  defp validate_product(_, _), do: {:error, :incomplete}
+
+  defp check_equal(actual, expected, _field) do
+    if actual === expected, do: :ok, else: {:error, :mismatch}
+  end
+
+  defp check_first_shortage(response, expected) do
+    cond do
+      not Map.has_key?(response, "first_shortage") ->
+        {:error, :incomplete}
+
+      expected == nil ->
+        if response["first_shortage"] == nil, do: :ok, else: {:error, :mismatch}
+
+      response["first_shortage"] === expected ->
+        :ok
+
+      true ->
+        {:error, :mismatch}
+    end
+  end
+
+  defp check_text(value) when is_binary(value) do
+    if String.trim(value) != "", do: :ok, else: {:error, :incomplete}
+  end
+
+  defp check_text(_), do: {:error, :incomplete}
+
+  defp check_comment_presence(response, true) do
+    case Map.get(response, "summary_comment") do
+      value when is_binary(value) ->
+        if String.trim(value) != "", do: :ok, else: {:error, :incomplete}
+
+      _ ->
+        {:error, :incomplete}
+    end
+  end
+
+  defp check_comment_presence(response, false) do
+    case Map.get(response, "summary_comment") do
+      nil -> :ok
+      "" -> :ok
+      _ -> {:error, :unexpected_comment}
+    end
+  end
+
+  defp normalize_comment(response, true), do: {:ok, response["summary_comment"]}
+  defp normalize_comment(_response, false), do: {:ok, nil}
+
+  defp validate_action_or_comment(response, selected, facts, true) do
+    first = selected["first_shortage"]
+    deficit_key = number_key(selected["deficit"])
+    risk_key = number_key(selected["risk"])
+
+    with {:ok, comment_nums, comment_dates} <- strict_tokens(response["summary_comment"], facts),
+         :ok <- require_present(comment_nums, deficit_key),
+         :ok <- require_present(comment_dates, first),
+         :ok <- forbid_number(comment_nums, risk_key),
+         {:ok, action_nums, action_dates} <- strict_tokens(response["action"], facts),
+         :ok <- validate_strict_action(action_nums, action_dates, deficit_key, first) do
+      :ok
+    end
+  end
+
+  defp validate_action_or_comment(response, _selected, facts, false) do
+    validate_general_text(response["action"], facts)
+  end
+
+  defp strict_tokens(text, facts) do
+    {nums, dates} = tokenize(text)
+
+    cond do
+      not Enum.all?(nums, &MapSet.member?(facts.strict_numbers, &1)) -> {:error, :bad_fact}
+      not Enum.all?(dates, &MapSet.member?(facts.strict_dates, &1)) -> {:error, :bad_fact}
+      true -> {:ok, nums, dates}
+    end
+  end
+
+  defp validate_strict_action(action_nums, action_dates, deficit_key, first_date) do
+    has_any = action_nums != [] or action_dates != []
+
+    cond do
+      not has_any ->
+        :ok
+
+      Enum.member?(action_nums, deficit_key) and Enum.member?(action_dates, first_date) ->
+        :ok
+
+      true ->
+        {:error, :bad_action}
+    end
+  end
+
+  defp require_present(list, value) do
+    if Enum.member?(list, value), do: :ok, else: {:error, :incomplete}
+  end
+
+  defp forbid_number(list, value) do
+    if Enum.member?(list, value), do: {:error, :repeats_risk}, else: :ok
+  end
+
+  defp validate_general_text(text, facts) do
+    {nums, dates} = tokenize(text)
+
+    cond do
+      not Enum.all?(nums, &MapSet.member?(facts.general_numbers, &1)) -> {:error, :bad_fact}
+      not Enum.all?(dates, &MapSet.member?(facts.general_dates, &1)) -> {:error, :bad_fact}
+      true -> :ok
+    end
+  end
+
+  defp build_facts(payload_product, selected) do
+    stats = payload_product["sales"]
+    purchases = payload_product["purchases"]
+    previous = stats["previous_period"]
+    current = stats["current_period"]
+    typical = current["typical_day"]
+    promo = stats["promo"]
+
+    sales_values =
+      [
+        previous["total"],
+        previous["ozon"],
+        previous["wildberries"],
+        previous["avg_daily"],
+        current["total"],
+        current["ozon"],
+        current["wildberries"],
+        current["avg_daily"],
+        typical["ozon"],
+        typical["wildberries"],
+        typical["total"],
+        stats["weekly_totals"] || [],
+        promo && promo["total_units"],
+        promo && promo["ozon"],
+        promo && promo["wildberries"],
+        28,
+        15,
+        9,
+        6
+      ]
+      |> List.flatten()
+      |> reject_nil()
+      |> Enum.map(&number_key/1)
+
+    pct_values =
+      [
+        percent_value(previous["total"], current["total"]),
+        percent_value(previous["ozon"], current["ozon"]),
+        percent_value(previous["wildberries"], current["wildberries"])
+      ]
+      |> reject_nil()
+      |> Enum.map(&number_key/1)
+
+    past_season = stats["season_comparison"] || ""
+    {past_numbers, past_dates} = tokenize(past_season)
+
+    base_values =
+      (sales_values ++
+         [
+           payload_product["stock"],
+           purchases["opening_stock"],
+           purchases["received"],
+           purchases["sold"],
+           purchases["order_in_transit"],
+           payload_product["margin_per_unit"]
+         ])
+      |> Enum.map(&number_key/1)
+
+    base_numbers = MapSet.new(base_values ++ pct_values ++ past_numbers)
+
+    base_dates =
+      MapSet.new(
+        [
+          "23.12",
+          "25.11",
+          "22.12",
+          "28.10",
+          "24.11",
+          "28.11",
+          "18.11",
+          "15.12",
+          "07.01"
+        ] ++ past_dates
+      )
+
+    chosen_numbers =
+      [
+        selected["dec_rate"],
+        selected["jan_rate"],
+        selected["demand"],
+        selected["deficit"],
+        selected["leftover"],
+        selected["risk"],
+        early_remaining(payload_product, selected)
+      ]
+      |> reject_nil()
+      |> Enum.map(&number_key/1)
+
+    chosen_first = selected["first_shortage"]
+    chosen_dates = if is_binary(chosen_first), do: [chosen_first], else: []
+
+    general_numbers = MapSet.union(base_numbers, MapSet.new(chosen_numbers))
+    general_dates = MapSet.union(base_dates, MapSet.new(chosen_dates))
+
+    sales_numbers = sales_values ++ pct_values ++ past_numbers
+
+    strict_numbers =
+      MapSet.new(
+        sales_numbers ++
+          [
+            number_key(selected["deficit"]),
+            number_key(purchases["order_in_transit"])
+          ]
+      )
+
+    strict_dates = if is_binary(chosen_first), do: MapSet.new([chosen_first]), else: MapSet.new()
+
+    %{
+      general_numbers: general_numbers,
+      general_dates: general_dates,
+      strict_numbers: strict_numbers,
+      strict_dates: strict_dates
+    }
+  end
+
+  defp early_remaining(payload_product, selected) do
+    transit = get_in(payload_product, ["purchases", "order_in_transit"]) || 0
+    deficit = selected["deficit"] || 0
+
+    if deficit > 0 and transit >= deficit, do: transit - deficit, else: nil
+  end
+
+  defp percent_value(previous, current) when is_number(previous) and previous > 0 do
+    Float.round((current / previous - 1) * 100, 1)
+  end
+
+  defp percent_value(_, _), do: nil
+
+  defp reject_nil(list), do: Enum.reject(list, &is_nil/1)
+
+  defp tokenize(text) when is_binary(text) do
+    dates = extract_dates(text)
+    cleaned = Regex.replace(@date_regex, text, " ")
+    {extract_numbers(cleaned), dates}
+  end
+
+  defp tokenize(_), do: {[], []}
+
+  defp extract_dates(text) do
+    @date_regex
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.map(fn [day, month] -> day <> "." <> month end)
+  end
+
+  defp extract_numbers(text) do
+    @number_regex
+    |> Regex.scan(text)
+    |> Enum.map(fn [token] -> number_key_from_token(token) end)
+  end
+
+  defp number_key_from_token(token) do
+    cleaned =
+      token
+      |> String.replace(" ", "")
+      |> String.replace("\u00A0", "")
+      |> String.replace("\u202F", "")
+      |> String.replace(",", ".")
+
+    case String.split(cleaned, ".", parts: 2) do
+      [integer] ->
+        strip_leading_zeros(integer)
+
+      [integer, fraction] ->
+        integer_part = strip_leading_zeros(integer)
+        fraction_part = String.trim_trailing(fraction, "0")
+
+        if fraction_part == "" do
+          integer_part
+        else
+          integer_part <> "." <> fraction_part
+        end
+    end
+  end
+
+  defp strip_leading_zeros(integer) do
+    case String.trim_leading(integer, "0") do
+      "" -> "0"
+      value -> value
+    end
+  end
+
+  defp number_key(value) when is_integer(value), do: Integer.to_string(value)
+
+  defp number_key(value) when is_float(value) do
+    rounded = Float.round(value, 2)
+    text = :erlang.float_to_binary(rounded, decimals: 2)
+    text = text |> String.trim_trailing("0") |> String.trim_trailing(".")
+    number_key_from_token(text)
+  end
+
+  defp number_key(value) when is_binary(value), do: number_key_from_token(value)
+  defp number_key(_), do: ""
+end
