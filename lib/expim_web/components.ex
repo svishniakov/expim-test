@@ -98,8 +98,6 @@ defmodule ExpimWeb.Components do
         <div class="quick">
           <a
             href="/guide"
-            target="_blank"
-            rel="noopener"
             class={["btn guide-btn", @onboarding_open && "guide-spotlight"]}
             id="guide"
           >
@@ -1345,8 +1343,6 @@ defmodule ExpimWeb.Components do
         <div class="onboarding-actions">
           <a
             href="/guide"
-            target="_blank"
-            rel="noopener"
             class="btn primary"
             id="onboarding-open"
           >

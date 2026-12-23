@@ -1032,11 +1032,24 @@ a.text-link:not(:hover){text-decoration:none}
 .onboarding-points li:before{content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
 .onboarding-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .onboarding-actions .btn{min-height:38px}
+dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+dialog .dialog-head,dialog .dialog-actions{flex:none}
+dialog .modal-body{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@keyframes sheet-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
 @media(max-width:700px){
   .quick{flex-wrap:wrap;row-gap:6px}
+  dialog[open]{position:fixed;inset:auto 0 0 0;margin:0;width:100%;max-width:100%;max-height:90dvh;border-radius:18px 18px 0 0;border-bottom:0;border-left:0;border-right:0;box-shadow:0 -8px 32px #16171c38;animation:sheet-up .22s cubic-bezier(.22,1,.36,1)}
+  dialog[open]:before{content:"";display:block;width:36px;height:4px;border-radius:999px;background:#d0d5dd;margin:10px auto 0;flex:none}
+  dialog .dialog-head{padding-top:10px}
+  dialog .dialog-actions{padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  dialog .dialog-actions .btn{flex:1 1 auto;min-height:40px}
+  .onboarding-card{position:fixed;inset:auto 0 0 0!important;transform:none!important;margin:0;width:100%;max-width:100%;max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;border-bottom:0;border-left:0;border-right:0;padding:10px 18px calc(18px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 32px #16171c38;animation:sheet-up .22s cubic-bezier(.22,1,.36,1)}
+  .onboarding-card:before{content:"";display:block;width:36px;height:4px;border-radius:999px;background:#d0d5dd;margin:0 auto 12px}
+  .onboarding-arrow{display:none}
+  .onboarding-actions .btn{flex:1 1 auto;min-height:40px}
 }
 @media(max-width:480px){
-  .onboarding-card{padding:16px}
+  .onboarding-card{padding:10px 16px calc(16px + env(safe-area-inset-bottom,0px))}
   .onboarding-card h2{font-size:15.5px}
-  .onboarding-actions .btn{flex:1 1 auto}
 }
+@media(prefers-reduced-motion:reduce){dialog[open],.onboarding-card{animation:none}}

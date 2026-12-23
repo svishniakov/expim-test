@@ -48,6 +48,8 @@ defmodule ExpimWeb.OnboardingTest do
     assert has_element?(view, "#guide.guide-spotlight")
     assert has_element?(view, "#onboarding-hint")
     assert has_element?(view, ~s(#onboarding-open[href="/guide"]))
+    refute has_element?(view, ~s(#onboarding-open[target="_blank"]))
+    refute has_element?(view, ~s(#guide[target="_blank"]))
 
     view |> element("#onboarding-dismiss") |> render_click()
     refute has_element?(view, "#onboarding-hint")
@@ -81,6 +83,22 @@ defmodule ExpimWeb.OnboardingTest do
     for path <- ["/summary", "/products/white_musk", "/settings"] do
       {:ok, view, _html} = live(authed_conn(build_conn()), path)
       assert has_element?(view, ~s(#guide[href="/guide"]))
+      refute has_element?(view, ~s(#guide[target="_blank"]))
     end
+  end
+
+  test "opening guide in the same tab dismisses onboarding before returning to summary" do
+    prepare_baseline!()
+
+    conn = login_conn(build_conn())
+    {:ok, view, _html} = live(recycle(conn), "/summary")
+    assert has_element?(view, "#onboarding-hint")
+
+    guide_conn = get(recycle(conn), "/guide")
+    assert guide_conn.status == 200
+
+    {:ok, returned_view, _html} = live(recycle(guide_conn), "/summary")
+    refute has_element?(returned_view, "#onboarding-hint")
+    refute has_element?(returned_view, "#guide.guide-spotlight")
   end
 end

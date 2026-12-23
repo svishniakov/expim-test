@@ -4,6 +4,7 @@ defmodule ExpimWeb.GuideController do
   import Plug.Conn
 
   def show(conn, _params) do
+    ExpimWeb.Auth.dismiss_onboarding(get_session(conn, "session_token"))
     path = Application.app_dir(:expim, "priv/guide/index.html")
 
     conn
