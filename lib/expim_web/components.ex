@@ -413,7 +413,7 @@ defmodule ExpimWeb.Components do
         <strong>{Format.rub(@product.selected.risk)}</strong>
       </div>
       <div class="bottom-action">
-        <.analyst_brief analyst={@analyst} advice={@advice} />
+        <.analyst_brief analyst={@analyst} field="summary_comment" missing={@missing} />
         <.link
           patch={"/products/#{@product.id}"}
           class="btn primary large"
@@ -431,7 +431,7 @@ defmodule ExpimWeb.Components do
     <section class="panel enough">
       <span class="okay-icon"><.icon name={:check} /></span>
       <h2>До 7 января товара хватит</h2>
-      <.analyst_brief analyst={@analyst} advice={@advice} />
+      <.analyst_brief analyst={@analyst} field="action" missing={@missing} />
       <div class="stack-list">
         <.link :for={product <- @products} patch={"/products/#{product.id}"}>
           <.bottle product={product} />{product.name}<b>{Format.qty(product.stock)}</b>
@@ -450,13 +450,21 @@ defmodule ExpimWeb.Components do
         <b>ИИ-аналитик</b><br />
         <%= case @analyst.phase do %>
           <% :ready -> %>
-            {@advice}
+            {@analyst.result[@field]}
           <% phase when phase in [:waiting, :checking] -> %>
             {@analyst.headline}. {@analyst.detail}
           <% _failed -> %>
             {@analyst.headline}
             <span :if={@analyst.retry_id}>Откройте товар, чтобы повторить анализ.</span>
         <% end %>
+        <span :for={product <- @missing} class="smart-missing">
+          <%= if @analyst.job in [:waiting, :checking] do %>
+            Анализ товара «{product.name}» идёт.
+          <% else %>
+            Нет вывода по товару «{product.name}».
+            <span :if={@analyst.retry_id}>Откройте его, чтобы повторить анализ.</span>
+          <% end %>
+        </span>
       </span>
     </div>
     """
@@ -586,7 +594,7 @@ defmodule ExpimWeb.Components do
           <h2><.icon name={:spark} />Выводы ИИ-аналитика</h2>
           <span class={["ai-status", status_class(@analyst.phase)]}>
             <%= if @analyst.phase == :ready do %>
-              <.icon name={:check} />Обновлено {Clock.format_datetime(@analyst.completed_at)} МСК
+              <.icon name={:check} />Обновлено {accepted_time(@analyst.result)} МСК
             <% else %>
               <.analyst_mark phase={@analyst.phase} />{@analyst.pill}
             <% end %>
@@ -598,13 +606,14 @@ defmodule ExpimWeb.Components do
             <% :ready -> %>
               <div class="ai-finding">
                 <strong class={if(@product.at_risk, do: "risk-color", else: "gain")}>
-                  {@verdict["verdict"]}
+                  {@analyst.result["verdict"]}
                 </strong>
-                <p>{@verdict["basis"]}</p>
+                <p>{@analyst.result["basis"]}</p>
               </div>
               <div class="ai-finding ai-recommend">
-                <strong>{@verdict["action"]}</strong>
-                <p>{@verdict["changes"]}</p>
+                <strong>{@analyst.result["action"]}</strong>
+                <p class="app-calc"><b>Расчёт приложения</b> {calc_line(@product)}</p>
+                <p>{@analyst.result["changes"]}</p>
               </div>
             <% phase when phase in [:waiting, :checking] -> %>
               <div :if={@analyst.receipt_product} class="ai-finding">
@@ -622,18 +631,20 @@ defmodule ExpimWeb.Components do
             <% :unconfigured -> %>
               <div class="ai-finding ai-failed">
                 <strong>{@analyst.headline}</strong>
+                <p :if={@analyst.partial?}>Выводы по другим товарам сохранены.</p>
               </div>
             <% _failed -> %>
               <div class="ai-finding ai-failed">
                 <strong>Не удалось обновить выводы</strong>
                 <p>{@analyst.headline}</p>
+                <p :if={@analyst.partial?}>Выводы по другим товарам сохранены.</p>
                 <p>Расчёты по остаткам доступны ниже.</p>
               </div>
           <% end %>
         </div>
       </div>
       <div class="ai-tools">
-        <%= if @analyst.retry_id do %>
+        <%= if @analyst.retry_id && !@analyst.result do %>
           <button
             type="button"
             class="btn primary"
@@ -1643,7 +1654,7 @@ defmodule ExpimWeb.Components do
     ~H"""
     <section class="panel block" id="last">
       <h2>
-        Последний анализ <span :if={@analysis && @actual?} class="badge status">Актуален</span>
+        Последний полный анализ <span :if={@analysis && @actual?} class="badge status">Актуален</span>
         <span :if={@analysis && !@actual?} class="badge warning">Устарел</span>
       </h2>
       <%= if @analysis do %>
@@ -1662,6 +1673,21 @@ defmodule ExpimWeb.Components do
     </section>
     """
   end
+
+  def accepted_time(result) do
+    {:ok, accepted_at, _offset} = DateTime.from_iso8601(result["accepted_at"])
+    Clock.format_datetime(accepted_at)
+  end
+
+  defp calc_line(%{selected: %{deficit: deficit} = selected, transit: transit})
+       when deficit > 0 do
+    "Запросить раньше: #{Format.qty(deficit)} из #{Format.qty(transit)} в пути, к утру #{shortage_date(selected)}. Срок с поставщиком не подтверждён"
+  end
+
+  defp calc_line(%{transit: transit}) when transit > 0,
+    do: "В пути #{Format.qty(transit)}, поставка 7 января"
+
+  defp calc_line(_product), do: "Заказ получен полностью"
 
   def iso_day(offset), do: Date.to_iso8601(Date.add(@demo_date, offset))
 

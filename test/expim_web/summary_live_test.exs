@@ -95,7 +95,7 @@ defmodule ExpimWeb.SummaryLiveTest do
     assert text(view, card) =~ "Получить 510 шт."
     assert text(view, card) =~ "к утру 25 декабря"
     assert text(view, card) =~ "178 500 ₽"
-    assert text(view, card) =~ "510 из заказанных 600"
+    assert text(view, card) =~ "Уточните у поставщика раннюю поставку."
     refute has_element?(view, ~s(.action-card[data-item="black_vanilla"]))
     refute has_element?(view, ".enough")
 

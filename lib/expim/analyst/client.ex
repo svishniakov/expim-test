@@ -17,17 +17,19 @@ defmodule Expim.Analyst.Client do
   end
 
   @doc """
-  Performs one completion request.
+  Performs one completion request for the given products.
 
   Returns `{:ok, decoded_json, meta}` for a valid JSON model payload, or
   `{:error, diagnostic}` with a fixed stage/code and only safe numbers/atoms.
   """
-  def complete(payload) do
+  def complete(payload, ids) do
     if configured?() do
       timeout = timeout_ms()
 
       task =
-        Task.Supervisor.async_nolink(Expim.TaskSupervisor, fn -> request(payload, timeout) end)
+        Task.Supervisor.async_nolink(Expim.TaskSupervisor, fn ->
+          request(payload, ids, timeout)
+        end)
 
       case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
         {:ok, result} -> result
@@ -39,7 +41,7 @@ defmodule Expim.Analyst.Client do
     end
   end
 
-  defp request(payload, timeout) do
+  defp request(payload, ids, timeout) do
     base_url =
       (Application.get_env(:expim, :api_base_url) || "https://api.deepseek.com")
       |> to_string()
@@ -47,7 +49,7 @@ defmodule Expim.Analyst.Client do
 
     url = base_url <> "/chat/completions"
     key = Application.get_env(:expim, :api_key)
-    body = Analyst.request_body(payload)
+    body = Analyst.request_body(payload, ids)
 
     headers = [
       {"authorization", "Bearer " <> key},

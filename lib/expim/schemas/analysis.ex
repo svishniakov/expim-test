@@ -55,4 +55,18 @@ defmodule Expim.Analysis do
     do: Jason.decode!(json)
 
   def result(_), do: nil
+
+  def accepted(%__MODULE__{} = analysis) do
+    case result(analysis) do
+      %{} = result -> Map.new(result, &with_accepted_at(&1, analysis.completed_at))
+      _ -> %{}
+    end
+  end
+
+  def accepted(nil), do: %{}
+
+  defp with_accepted_at({id, %{} = entry}, %DateTime{} = completed_at),
+    do: {id, Map.put_new(entry, "accepted_at", DateTime.to_iso8601(completed_at))}
+
+  defp with_accepted_at(entry, _completed_at), do: entry
 end
