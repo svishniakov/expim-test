@@ -1,7 +1,7 @@
 defmodule Expim.AnalystDiagnosticsTest do
   use ExpimWeb.ConnCase
 
-  alias Expim.{Analysis, Analyst, Repo}
+  alias Expim.{Analysis, Analyst, Clock, Repo}
   alias Expim.Test.FakeApi
 
   defp sync! do
@@ -160,5 +160,70 @@ defmodule Expim.AnalystDiagnosticsTest do
       refute html =~ "field_mismatch"
       refute html =~ "Продажи растут"
     end
+  end
+
+  test "missing, empty and wrong-type text fields keep fixed field names in diagnostics" do
+    sync!()
+
+    cases = [
+      {"missing_basis", "missing_field", "basis"},
+      {"empty_basis", "empty_field", "basis"},
+      {"wrong_type_basis", "invalid_field_type", "basis"},
+      {"missing_action", "missing_field", "action"},
+      {"empty_action", "empty_field", "action"},
+      {"wrong_type_action", "invalid_field_type", "action"},
+      {"missing_changes", "missing_field", "changes"},
+      {"empty_changes", "empty_field", "changes"},
+      {"wrong_type_changes", "invalid_field_type", "changes"}
+    ]
+
+    for {mode, code, field} <- cases do
+      Repo.delete_all(Analysis)
+      FakeApi.reset()
+      FakeApi.set_mode(%{"mode" => mode})
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, %{analysis: analysis}} = Analyst.bootstrap()
+          assert analysis.status == "invalid"
+        end)
+
+      expected =
+        "stage=structure code=#{code} finish_reason=stop prompt_tokens=1 completion_tokens=1 total_tokens=2 product_id=white_musk field=#{field}"
+
+      analysis = Repo.one(Analysis)
+      assert analysis.error == expected
+      assert log =~ "analyst_failure #{expected}"
+      refute log =~ "changes="
+      refute analysis.error =~ "code=unknown"
+    end
+  end
+
+  test "internal exception has a safe fixed code distinct from unknown and leaks no raw data" do
+    id = Ecto.UUID.generate()
+
+    Repo.insert!(%Analysis{
+      id: id,
+      kind: "baseline",
+      state_key: "internal-error-test",
+      stocks_json: "{}",
+      payload_json: "SECRET_PAYLOAD_MARKER {bad json",
+      status: "pending",
+      requested_at: Clock.now()
+    })
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok = Analyst.run(id)
+      end)
+
+    analysis = Repo.get!(Analysis, id)
+    assert analysis.status == "unavailable"
+    assert analysis.error == "stage=internal code=exception"
+    assert log =~ "analyst_failure stage=internal code=exception"
+    refute analysis.error =~ "code=unknown"
+    refute log =~ "code=unknown"
+    refute analysis.error =~ "SECRET_PAYLOAD_MARKER"
+    refute log =~ "SECRET_PAYLOAD_MARKER"
   end
 end

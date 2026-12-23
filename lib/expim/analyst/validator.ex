@@ -19,7 +19,6 @@ defmodule Expim.Analyst.Validator do
     "до начала продаж",
     "срок",
     "дефицит",
-    "прогноз",
     "начн",
     "останется",
     "остаток"
@@ -167,9 +166,9 @@ defmodule Expim.Analyst.Validator do
              :expedite_qty
            ),
          :ok <- check_first_shortage(response, expected_first, product_id),
-         :ok <- check_text_field(response, "basis", product_id),
-         :ok <- check_text_field(response, "action", product_id),
-         :ok <- check_text_field(response, "changes", product_id),
+         :ok <- check_text_field(response, "basis", :basis, product_id),
+         :ok <- check_text_field(response, "action", :action, product_id),
+         :ok <- check_text_field(response, "changes", :changes, product_id),
          :ok <- check_comment_presence(response, risk_product?, product_id),
          :ok <- validate_general_text(response["basis"], facts, product_id, :basis),
          :ok <- validate_general_text(response["changes"], facts, product_id, :changes),
@@ -228,16 +227,16 @@ defmodule Expim.Analyst.Validator do
     end
   end
 
-  defp check_text_field(response, key, product_id) do
+  defp check_text_field(response, key, field, product_id) do
     cond do
       not Map.has_key?(response, key) ->
-        error(:structure, :missing_field, product_id, key, :incomplete)
+        error(:structure, :missing_field, product_id, field, :incomplete)
 
       not is_binary(response[key]) ->
-        error(:structure, :invalid_field_type, product_id, key, :incomplete)
+        error(:structure, :invalid_field_type, product_id, field, :incomplete)
 
       String.trim(response[key]) == "" ->
-        error(:structure, :empty_field, product_id, key, :incomplete)
+        error(:structure, :empty_field, product_id, field, :incomplete)
 
       true ->
         :ok
@@ -444,6 +443,13 @@ defmodule Expim.Analyst.Validator do
   defp date_in_scenario_context?(text, date) do
     [day, month] = String.split(date, ".")
 
+    day_pattern =
+      if String.starts_with?(day, "0") do
+        "0?" <> String.last(day)
+      else
+        day
+      end
+
     month_names =
       @month_numbers
       |> Enum.filter(fn {_name, number} -> number == String.to_integer(month) end)
@@ -451,13 +457,13 @@ defmodule Expim.Analyst.Validator do
       |> Enum.join("|")
 
     numeric =
-      "(?<!\\d)#{day}(?:\\.|/|-)#{month}(?:(?:\\.|/|-)(?:19|20)\\d{2})?(?!\\d)"
+      "(?<!\\d)#{day_pattern}(?:\\.|/|-)#{month}(?:(?:\\.|/|-)(?:19|20)\\d{2})?(?!\\d)"
 
     text_date =
-      "(?<!\\d)#{day}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+(?:#{month_names})\\.?(?!\\p{L})"
+      "(?<!\\d)#{day_pattern}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+(?:#{month_names})\\.?(?!\\p{L})"
 
     day_only =
-      "(?<!\\d)#{day}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+числа(?!\\p{L})"
+      "(?<!\\d)#{day_pattern}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+числа(?!\\p{L})"
 
     token_pattern = "(?:#{numeric}|#{text_date}|#{day_only})"
     markers_pattern = Enum.join(@date_context_markers, "|")

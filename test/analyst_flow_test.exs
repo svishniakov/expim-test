@@ -37,8 +37,13 @@ defmodule Expim.AnalystFlowTest do
       assert user["content"] =~ "summary_comment и action"
       assert user["content"] =~ "только числа истории продаж"
       assert user["content"] =~ "только дата первой нехватки"
-      assert user["content"] =~ "summary_comment у товара без дефицита"
       assert user["content"] =~ "31.12, 01.01, 06.01, 07.01"
+      assert user["content"] =~ "ровно 12 ключей"
+      assert user["content"] =~ "first_shortage и summary_comment оба строго null"
+      assert user["content"] =~ ~s(не строка "null")
+      assert user["content"] =~ "В forecast.selected нет полей verdict, action_kind, expedite_qty"
+      assert user["content"] =~ "Нули в числовых полях допустимы"
+      refute user["content"] =~ "|"
 
       data = FakeApi.extract_data(body)
       assert length(data["products"]) == 3
@@ -269,5 +274,35 @@ defmodule Expim.AnalystFlowTest do
 
     assert Inventory.result_for(Inventory.snapshot(), "white_musk")["basis"] ==
              "На складе 720 шт. При спросе 630 партия 600 шт. придёт только 07.01, остаток 90 шт."
+  end
+
+  test "prompt rules cover no-risk nulls and the all-zero deficit scenario" do
+    payload =
+      Inventory.build_payload(%{"white_musk" => 720, "black_vanilla" => 420, "bergamot" => 360})
+
+    body = Analyst.request_body(payload)
+    [_system, user] = body["messages"]
+
+    assert user["content"] =~
+             "Если deficit = 0 (риска нет), first_shortage и summary_comment оба строго null"
+
+    assert user["content"] =~ "expedite_qty — deficit при deficit > 0 и 0 при deficit = 0"
+    assert user["content"] =~ "Нули в числовых полях допустимы"
+
+    response = FakeApi.correct_response(body)
+
+    expected_keys =
+      ~w(id verdict action_kind deficit leftover first_shortage risk expedite_qty basis action changes summary_comment)
+
+    for product <- response["products"] do
+      assert Enum.sort(Map.keys(product)) == Enum.sort(expected_keys)
+      assert product["first_shortage"] == nil
+      assert product["summary_comment"] == nil
+      assert product["deficit"] == 0
+      assert product["expedite_qty"] == 0
+    end
+
+    assert {:ok, result} = Expim.Analyst.Validator.validate(response, payload)
+    assert Enum.all?(Map.values(result), &(&1["verdict"] == "Риска дефицита нет"))
   end
 end

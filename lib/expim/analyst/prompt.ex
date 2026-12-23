@@ -13,20 +13,23 @@ defmodule Expim.Analyst.Prompt do
   def system_prompt, do: Enum.join(@system_prompt, "\n\n")
 
   @format_instructions """
-  Сформируй ответ строго по переданной сводке. Верни только JSON-объект без пояснений и без markdown.
+  Сформируй ответ строго по переданной сводке. Верни только один JSON-объект без пояснений, markdown и текста до или после него.
 
-  Формат JSON:
-  {"products":[{"id":"...","verdict":"Есть риск дефицита"|"Риска дефицита нет","action_kind":"expedite"|"keep","deficit":0,"leftover":0,"first_shortage":"ДД.ММ"|null,"risk":0,"expedite_qty":0,"basis":"...","action":"...","changes":"...","summary_comment":null|"..."}]}
+  Структура JSON (значения условные):
+  {"products":[{"id":"...","verdict":"...","action_kind":"...","deficit":0,"leftover":0,"first_shortage":null,"risk":0,"expedite_qty":0,"basis":"...","action":"...","changes":"...","summary_comment":null}]}
 
-  Правила:
-  - В JSON ровно три объекта в products, по одному на каждый id из сводки. У каждого объекта обязательны и непусты поля: id, verdict, action_kind, deficit, leftover, first_shortage, risk, expedite_qty, basis, action, changes, summary_comment. Лишние поля и текст вне JSON не добавляй. Все строковые поля непустые, кроме summary_comment у товара без дефицита (там null).
-  - verdict, action_kind, deficit, leftover, first_shortage, risk и expedite_qty должны строго совпадать с полем forecast.selected этого товара: deficit — дефицит, leftover — остаток, first_shortage — дата первой нехватки в формате ДД.ММ или null, risk — доход под риском, expedite_qty — дефицит для досрочной доставки или 0. action_kind равен "expedite" при дефиците и "keep" без дефицита. verdict — ровно «Есть риск дефицита» или «Риска дефицита нет».
-  - Числа пиши цифрами без процентов и без пересчёта, даты — в формате ДД.ММ или словами («27 декабря», «с 1 января», «до 31.12»). В basis и changes допустимы факты из сводки этого товара и forecast.selected, включая границы периодов прогноза 23.12, 31.12, 01.01, 06.01, 07.01 как границы периода, а не как срок нехватки. Числа и даты другого сценария прогноза не используй.
+  Обязательные поля и значения:
+  - В каждом объекте products обязательны ровно 12 ключей: id, verdict, action_kind, deficit, leftover, first_shortage, risk, expedite_qty, basis, action, changes, summary_comment. Наличие всех ключей обязательно даже если значение null; не пропускай ключи и не добавляй лишние. null — это JSON-литерал без кавычек, не пустая строка и не строка "null".
+  - products: ровно три объекта, по одному на каждый id из сводки.
+  - Из forecast.selected каждого товара перенеси без изменений: deficit (дефицит), leftover (остаток), first_shortage (строка ДД.ММ или null), risk (доход под риском). В forecast.selected нет полей verdict, action_kind, expedite_qty — выведи их сам по правилам: verdict — ровно «Есть риск дефицита» при deficit > 0 и «Риска дефицита нет» при deficit = 0; action_kind — "expedite" при deficit > 0 и "keep" при deficit = 0; expedite_qty — deficit при deficit > 0 и 0 при deficit = 0.
+  - Нули в числовых полях допустимы, если так в forecast.selected: например deficit = 0, leftover = 0, risk = 0, expedite_qty = 0.
+  - Если deficit = 0 (риска нет), first_shortage и summary_comment оба строго null. Если deficit > 0, first_shortage — непустая строка ДД.ММ из forecast.selected, а summary_comment — непустой короткий комментарий, в котором названы дефицит и дата первой нехватки.
+  - basis, action и changes — непустые строки. Числа пиши цифрами без процентов и без пересчёта, даты — в формате ДД.ММ или словами («27 декабря», «с 1 января», «до 31.12»).
+  - В basis и changes допустимы факты из сводки этого товара и forecast.selected, включая границы периодов прогноза 23.12, 31.12, 01.01, 06.01, 07.01 как границы периода, а не как срок нехватки. Числа и даты другого сценария прогноза не используй.
   - Для товара с дефицитом в summary_comment и action из чисел допустимы только числа истории продаж (итоги периодов, площадки, средние, типичные дни, недельная динамика, акция), дефицит и размер партии в пути; из дат — только дата первой нехватки. Запас, спрос, маржа, доход под риском, сроки поставки и другие числа в summary_comment и action не упоминаются.
-  - Если у товара есть дефицит, summary_comment обязателен: назови дефицит и дату первой нехватки, не повторяй сумму риска. Для товара без дефицита summary_comment равен null.
   - Для товара с дефицитом basis объясняет риск; action либо называет те же дефицит и дату первой нехватки, либо не содержит чисел и дат; changes описывает последствия и неподтверждённость переноса.
   - Для товара без дефицита в basis, action и changes допустимы факты его сводки и forecast.selected; basis объясняет отсутствие риска, action предлагает оставить заказ без изменений.
-  - Пиши кратко: в basis, action, changes и summary_comment достаточно одного-двух коротких предложений по делу, без пересказа всей сводки, рассуждений и markdown.
+  - В summary_comment не повторяй сумму риска. Пиши кратко: в basis, action, changes и summary_comment достаточно одного-двух коротких предложений без пересказа сводки, рассуждений и markdown.
   - Не выдумывай числа, даты, цены и причины. Отвечай только одним JSON-объектом.
   """
 
