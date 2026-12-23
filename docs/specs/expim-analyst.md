@@ -1,6 +1,6 @@
 # Spec-002: быстрый ИИ-аналитик с отдельным выводом по каждому товару
 
-Статус: черновик
+Статус: утверждён
 Дата: 2026-12-23
 Based on: [PRD-000](../prd/prd-000-expim-test.md), [План PRD-000](../implementation-plan-expim-test.md), [Spec-001](expim-seller.md)
 
