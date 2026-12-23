@@ -66,7 +66,14 @@ defmodule Expim.Analyst.Validator do
     "дек" => 12
   }
 
-  def validate(response, payload) when is_map(response) and is_map(payload) do
+  def validate(response, payload) do
+    case validate_detailed(response, payload) do
+      {:ok, result} -> {:ok, result}
+      {:error, detail} -> {:error, Map.get(detail, :legacy, :invalid)}
+    end
+  end
+
+  def validate_detailed(response, payload) when is_map(response) and is_map(payload) do
     expected_payload_products = Map.get(payload, "products", [])
 
     with {:ok, response_products} <- extract_products(response),
@@ -76,12 +83,17 @@ defmodule Expim.Analyst.Validator do
     end
   end
 
-  def validate(_response, _payload), do: {:error, :invalid}
+  def validate_detailed(_response, _payload),
+    do: error(:structure, :invalid_response, nil, :response, :invalid)
+
+  defp error(stage, code, product_id, field, legacy) do
+    {:error, %{stage: stage, code: code, product_id: product_id, field: field, legacy: legacy}}
+  end
 
   defp extract_products(response) do
     case Map.get(response, "products") do
       list when is_list(list) -> {:ok, list}
-      _ -> {:error, :incomplete}
+      _ -> error(:structure, :invalid_products, nil, :products, :incomplete)
     end
   end
 
@@ -90,17 +102,29 @@ defmodule Expim.Analyst.Validator do
     actual = Enum.map(response_products, &if(is_map(&1), do: &1["id"], else: nil))
 
     cond do
-      length(actual) != length(expected) -> {:error, :incomplete}
-      Enum.any?(actual, &is_nil/1) -> {:error, :incomplete}
-      length(Enum.uniq(actual)) != length(actual) -> {:error, :incomplete}
-      MapSet.new(actual) != MapSet.new(expected) -> {:error, :incomplete}
-      true -> :ok
+      length(actual) != length(expected) ->
+        error(:structure, :product_count, nil, :products, :incomplete)
+
+      Enum.any?(actual, &is_nil/1) ->
+        error(:structure, :product_id, nil, :products, :incomplete)
+
+      length(Enum.uniq(actual)) != length(actual) ->
+        error(:structure, :duplicate_product, nil, :products, :incomplete)
+
+      MapSet.new(actual) != MapSet.new(expected) ->
+        error(:structure, :product_id, nil, :products, :incomplete)
+
+      true ->
+        :ok
     end
   end
 
   defp validate_all(response_products, payload_products) do
     Enum.reduce_while(payload_products, {:ok, %{}}, fn payload_product, {:ok, acc} ->
-      response_product = Enum.find(response_products, &(&1["id"] == payload_product["id"]))
+      response_product =
+        Enum.find(response_products, fn product ->
+          is_map(product) and product["id"] == payload_product["id"]
+        end)
 
       case validate_product(response_product, payload_product) do
         {:ok, verdict} -> {:cont, {:ok, Map.put(acc, payload_product["id"], verdict)}}
@@ -110,6 +134,7 @@ defmodule Expim.Analyst.Validator do
   end
 
   defp validate_product(response, payload_product) when is_map(response) do
+    product_id = payload_product["id"]
     selected = get_in(payload_product, ["forecast", "selected"])
     deficit = selected["deficit"]
     risk_product? = deficit > 0
@@ -120,20 +145,36 @@ defmodule Expim.Analyst.Validator do
 
     facts = build_facts(payload_product, selected)
 
-    with :ok <- check_equal(response["verdict"], expected_verdict, :verdict),
-         :ok <- check_equal(response["action_kind"], expected_action_kind, :action_kind),
-         :ok <- check_equal(response["deficit"], deficit, :deficit),
-         :ok <- check_equal(response["leftover"], selected["leftover"], :leftover),
-         :ok <- check_equal(response["risk"], selected["risk"], :risk),
-         :ok <- check_equal(response["expedite_qty"], expected_expedite, :expedite_qty),
-         :ok <- check_first_shortage(response, expected_first),
-         :ok <- check_text(response["basis"]),
-         :ok <- check_text(response["action"]),
-         :ok <- check_text(response["changes"]),
-         :ok <- check_comment_presence(response, risk_product?),
-         :ok <- validate_general_text(response["basis"], facts),
-         :ok <- validate_general_text(response["changes"], facts),
-         :ok <- validate_action_or_comment(response, selected, facts, risk_product?),
+    with :ok <- check_field_equal(response, "verdict", expected_verdict, product_id, :verdict),
+         :ok <-
+           check_field_equal(
+             response,
+             "action_kind",
+             expected_action_kind,
+             product_id,
+             :action_kind
+           ),
+         :ok <- check_field_equal(response, "deficit", deficit, product_id, :deficit),
+         :ok <-
+           check_field_equal(response, "leftover", selected["leftover"], product_id, :leftover),
+         :ok <- check_field_equal(response, "risk", selected["risk"], product_id, :risk),
+         :ok <-
+           check_field_equal(
+             response,
+             "expedite_qty",
+             expected_expedite,
+             product_id,
+             :expedite_qty
+           ),
+         :ok <- check_first_shortage(response, expected_first, product_id),
+         :ok <- check_text_field(response, "basis", product_id),
+         :ok <- check_text_field(response, "action", product_id),
+         :ok <- check_text_field(response, "changes", product_id),
+         :ok <- check_comment_presence(response, risk_product?, product_id),
+         :ok <- validate_general_text(response["basis"], facts, product_id, :basis),
+         :ok <- validate_general_text(response["changes"], facts, product_id, :changes),
+         :ok <-
+           validate_action_or_comment(response, selected, facts, risk_product?, product_id),
          {:ok, comment} <- normalize_comment(response, risk_product?) do
       {:ok,
        %{
@@ -152,92 +193,149 @@ defmodule Expim.Analyst.Validator do
     end
   end
 
-  defp validate_product(_, _), do: {:error, :incomplete}
-
-  defp check_equal(actual, expected, _field) do
-    if actual === expected, do: :ok, else: {:error, :mismatch}
+  defp validate_product(_, payload_product) do
+    error(:structure, :invalid_product_entry, payload_product["id"], :products, :incomplete)
   end
 
-  defp check_first_shortage(response, expected) do
+  defp check_field_equal(response, key, expected, product_id, field) do
+    cond do
+      not Map.has_key?(response, key) ->
+        error(:structure, :missing_field, product_id, field, :incomplete)
+
+      response[key] === expected ->
+        :ok
+
+      true ->
+        error(:forecast, :field_mismatch, product_id, field, :mismatch)
+    end
+  end
+
+  defp check_first_shortage(response, expected, product_id) do
     cond do
       not Map.has_key?(response, "first_shortage") ->
-        {:error, :incomplete}
+        error(:structure, :missing_field, product_id, :first_shortage, :incomplete)
 
       expected == nil ->
-        if response["first_shortage"] == nil, do: :ok, else: {:error, :mismatch}
+        if response["first_shortage"] == nil,
+          do: :ok,
+          else: error(:forecast, :field_mismatch, product_id, :first_shortage, :mismatch)
 
       response["first_shortage"] === expected ->
         :ok
 
       true ->
-        {:error, :mismatch}
+        error(:forecast, :field_mismatch, product_id, :first_shortage, :mismatch)
     end
   end
 
-  defp check_text(value) when is_binary(value) do
-    if String.trim(value) != "", do: :ok, else: {:error, :incomplete}
+  defp check_text_field(response, key, product_id) do
+    cond do
+      not Map.has_key?(response, key) ->
+        error(:structure, :missing_field, product_id, key, :incomplete)
+
+      not is_binary(response[key]) ->
+        error(:structure, :invalid_field_type, product_id, key, :incomplete)
+
+      String.trim(response[key]) == "" ->
+        error(:structure, :empty_field, product_id, key, :incomplete)
+
+      true ->
+        :ok
+    end
   end
 
-  defp check_text(_), do: {:error, :incomplete}
+  defp check_comment_presence(response, true, product_id) do
+    cond do
+      not Map.has_key?(response, "summary_comment") ->
+        error(:structure, :missing_field, product_id, :summary_comment, :incomplete)
 
-  defp check_comment_presence(response, true) do
+      not is_binary(response["summary_comment"]) ->
+        error(:structure, :invalid_field_type, product_id, :summary_comment, :incomplete)
+
+      String.trim(response["summary_comment"]) == "" ->
+        error(:structure, :empty_field, product_id, :summary_comment, :incomplete)
+
+      true ->
+        :ok
+    end
+  end
+
+  defp check_comment_presence(response, false, product_id) do
     case Map.get(response, "summary_comment") do
-      value when is_binary(value) ->
-        if String.trim(value) != "", do: :ok, else: {:error, :incomplete}
+      nil ->
+        :ok
+
+      "" ->
+        :ok
 
       _ ->
-        {:error, :incomplete}
-    end
-  end
-
-  defp check_comment_presence(response, false) do
-    case Map.get(response, "summary_comment") do
-      nil -> :ok
-      "" -> :ok
-      _ -> {:error, :unexpected_comment}
+        error(
+          :validation,
+          :unexpected_comment,
+          product_id,
+          :summary_comment,
+          :unexpected_comment
+        )
     end
   end
 
   defp normalize_comment(response, true), do: {:ok, response["summary_comment"]}
   defp normalize_comment(_response, false), do: {:ok, nil}
 
-  defp validate_action_or_comment(response, selected, facts, true) do
+  defp validate_action_or_comment(response, selected, facts, true, product_id) do
     first = selected["first_shortage"]
     deficit_key = number_key(selected["deficit"])
     risk_key = number_key(selected["risk"])
 
-    with {:ok, comment_nums, comment_dates} <- strict_tokens(response["summary_comment"], facts),
-         :ok <- require_present(comment_nums, deficit_key),
-         :ok <- require_date_present(comment_dates, first, facts),
-         :ok <- forbid_number(comment_nums, risk_key),
-         {:ok, action_nums, action_dates} <- strict_tokens(response["action"], facts),
-         :ok <- validate_strict_action(action_nums, action_dates, deficit_key, first, facts) do
+    with {:ok, comment_nums, comment_dates} <-
+           strict_tokens(response["summary_comment"], facts, product_id, :summary_comment),
+         :ok <- require_present(comment_nums, deficit_key, product_id, :summary_comment),
+         :ok <- require_date_present(comment_dates, first, facts, product_id, :summary_comment),
+         :ok <- forbid_number(comment_nums, risk_key, product_id, :summary_comment),
+         {:ok, action_nums, action_dates} <-
+           strict_tokens(response["action"], facts, product_id, :action),
+         :ok <-
+           validate_strict_action(
+             action_nums,
+             action_dates,
+             deficit_key,
+             first,
+             facts,
+             product_id
+           ) do
       :ok
     end
   end
 
-  defp validate_action_or_comment(response, _selected, facts, false) do
-    validate_general_text(response["action"], facts)
+  defp validate_action_or_comment(response, _selected, facts, false, product_id) do
+    validate_general_text(response["action"], facts, product_id, :action)
   end
 
-  defp strict_tokens(text, facts) do
+  defp strict_tokens(text, facts, product_id, field) do
     {nums, dates} = tokenize(text)
 
     cond do
       not Enum.all?(nums, &MapSet.member?(facts.strict_numbers, &1)) ->
-        {:error, :bad_fact}
+        error(:validation, :bad_number, product_id, field, :bad_fact)
 
       not Enum.all?(dates, &date_allowed?(&1, facts.strict_dates, facts)) ->
-        {:error, :bad_fact}
+        error(:validation, :bad_date, product_id, field, :bad_fact)
 
       true ->
-        with :ok <- validate_other_scenario_mentions(text, facts) do
+        with :ok <- validate_other_scenario_mentions(text, facts, product_id, field) do
           {:ok, nums, dates}
         end
     end
   end
 
-  defp validate_strict_action(action_nums, action_dates, deficit_key, first_date, facts) do
+  defp validate_strict_action(
+         action_nums,
+         action_dates,
+         deficit_key,
+         first_date,
+         facts,
+         product_id
+       ) do
     has_any = action_nums != [] or action_dates != []
 
     cond do
@@ -249,18 +347,20 @@ defmodule Expim.Analyst.Validator do
         :ok
 
       true ->
-        {:error, :bad_action}
+        error(:validation, :bad_action, product_id, :action, :bad_action)
     end
   end
 
-  defp require_present(list, value) do
-    if Enum.member?(list, value), do: :ok, else: {:error, :incomplete}
+  defp require_present(list, value, product_id, field) do
+    if Enum.member?(list, value),
+      do: :ok,
+      else: error(:validation, :missing_deficit_mention, product_id, field, :incomplete)
   end
 
-  defp require_date_present(list, value, facts) do
+  defp require_date_present(list, value, facts, product_id, field) do
     if Enum.any?(list, &date_matches_target?(&1, value, facts)),
       do: :ok,
-      else: {:error, :incomplete}
+      else: error(:validation, :missing_shortage_date, product_id, field, :incomplete)
   end
 
   defp date_matches_target?(token, target, facts) do
@@ -293,26 +393,28 @@ defmodule Expim.Analyst.Validator do
     end
   end
 
-  defp forbid_number(list, value) do
-    if Enum.member?(list, value), do: {:error, :repeats_risk}, else: :ok
+  defp forbid_number(list, value, product_id, field) do
+    if Enum.member?(list, value),
+      do: error(:validation, :repeats_risk, product_id, field, :repeats_risk),
+      else: :ok
   end
 
-  defp validate_general_text(text, facts) do
+  defp validate_general_text(text, facts, product_id, field) do
     {nums, dates} = tokenize(text)
 
     cond do
       not Enum.all?(nums, &MapSet.member?(facts.general_numbers, &1)) ->
-        {:error, :bad_fact}
+        error(:validation, :bad_number, product_id, field, :bad_fact)
 
       not Enum.all?(dates, &date_allowed?(&1, facts.general_dates, facts)) ->
-        {:error, :bad_fact}
+        error(:validation, :bad_date, product_id, field, :bad_fact)
 
       true ->
-        validate_other_scenario_mentions(text, facts)
+        validate_other_scenario_mentions(text, facts, product_id, field)
     end
   end
 
-  defp validate_other_scenario_mentions(text, facts) do
+  defp validate_other_scenario_mentions(text, facts, product_id, field) do
     forbidden_number? =
       Enum.any?(facts.other_numbers, fn {key, markers} ->
         number_in_scenario_context?(text, key, markers)
@@ -323,7 +425,11 @@ defmodule Expim.Analyst.Validator do
         date_in_scenario_context?(text, date)
       end)
 
-    if forbidden_number? or forbidden_date?, do: {:error, :bad_fact}, else: :ok
+    if forbidden_number? or forbidden_date? do
+      error(:validation, :other_scenario_fact, product_id, field, :bad_fact)
+    else
+      :ok
+    end
   end
 
   defp number_in_scenario_context?(text, key, markers) do
@@ -478,6 +584,9 @@ defmodule Expim.Analyst.Validator do
           "28.11",
           "18.11",
           "15.12",
+          "31.12",
+          "01.01",
+          "06.01",
           "07.01"
         ] ++
           Enum.flat_map(weekly_dynamics, fn week -> [week["from"], week["to"]] end) ++

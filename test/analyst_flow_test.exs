@@ -26,7 +26,7 @@ defmodule Expim.AnalystFlowTest do
       assert body["stream"] == false
       assert body["response_format"] == %{"type" => "json_object"}
       assert body["reasoning_effort"] == "low"
-      assert body["max_tokens"] == 4096
+      assert body["max_tokens"] == 8192
 
       [system, user] = body["messages"]
       assert system["role"] == "system"
@@ -37,6 +37,8 @@ defmodule Expim.AnalystFlowTest do
       assert user["content"] =~ "summary_comment и action"
       assert user["content"] =~ "только числа истории продаж"
       assert user["content"] =~ "только дата первой нехватки"
+      assert user["content"] =~ "summary_comment у товара без дефицита"
+      assert user["content"] =~ "31.12, 01.01, 06.01, 07.01"
 
       data = FakeApi.extract_data(body)
       assert length(data["products"]) == 3

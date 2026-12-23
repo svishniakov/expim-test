@@ -177,6 +177,14 @@ defmodule Expim.Test.FakeApi do
   end
 
   def envelope_for(response_map) do
+    envelope_for(response_map, "stop", %{
+      "prompt_tokens" => 1,
+      "completion_tokens" => 1,
+      "total_tokens" => 2
+    })
+  end
+
+  def envelope_for(response_map, finish_reason, usage) do
     content = Jason.encode!(response_map)
 
     %{
@@ -186,10 +194,10 @@ defmodule Expim.Test.FakeApi do
         %{
           "index" => 0,
           "message" => %{"role" => "assistant", "content" => content},
-          "finish_reason" => "stop"
+          "finish_reason" => finish_reason
         }
       ],
-      "usage" => %{"prompt_tokens" => 1, "completion_tokens" => 1, "total_tokens" => 2}
+      "usage" => usage
     }
     |> Jason.encode!()
   end
@@ -475,25 +483,44 @@ defmodule Expim.Test.FakeApi.Router do
 
       "empty_content" ->
         FakeApi.mark_completed()
+        json_raw(conn, 200, envelope_with_content(""))
 
-        envelope =
-          Jason.encode!(%{
-            "choices" => [%{"message" => %{"role" => "assistant", "content" => ""}}]
-          })
-
-        json_raw(conn, 200, envelope)
+      "whitespace_content" ->
+        FakeApi.mark_completed()
+        json_raw(conn, 200, envelope_with_content("  \n\t "))
 
       "truncated" ->
         FakeApi.mark_completed()
+        json_raw(conn, 200, envelope_with_content("{\"products\":["))
+
+      "invalid_json" ->
+        FakeApi.mark_completed()
+        json_raw(conn, 200, envelope_with_content("{broken}"))
+
+      "non_object_json" ->
+        FakeApi.mark_completed()
+        json_raw(conn, 200, envelope_with_content("[]"))
+
+      "finish_length" ->
+        FakeApi.mark_completed()
 
         envelope =
-          Jason.encode!(%{
-            "choices" => [
-              %{"message" => %{"role" => "assistant", "content" => "{\"products\":["}}
-            ]
+          FakeApi.correct_response(body)
+          |> FakeApi.envelope_for("length", %{
+            "prompt_tokens" => 11,
+            "completion_tokens" => 8192,
+            "total_tokens" => 8203
           })
 
         json_raw(conn, 200, envelope)
+
+      "invalid_envelope_json" ->
+        FakeApi.mark_completed()
+        json_raw(conn, 200, "{not-json")
+
+      "invalid_envelope" ->
+        FakeApi.mark_completed()
+        json_raw(conn, 200, Jason.encode!(%{"choices" => []}))
 
       "delay" ->
         if settings.delay_ms > 0, do: Process.sleep(settings.delay_ms)
@@ -533,6 +560,19 @@ defmodule Expim.Test.FakeApi.Router do
           conn
       end
     end
+  end
+
+  defp envelope_with_content(content) do
+    Jason.encode!(%{
+      "choices" => [
+        %{
+          "index" => 0,
+          "message" => %{"role" => "assistant", "content" => content},
+          "finish_reason" => "stop"
+        }
+      ],
+      "usage" => %{"prompt_tokens" => 1, "completion_tokens" => 1, "total_tokens" => 2}
+    })
   end
 
   defp send_variant(conn, mode, body, settings) do

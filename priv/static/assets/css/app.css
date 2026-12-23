@@ -266,3 +266,6 @@ dialog::backdrop{background:transparent}
 .dialog-body .notice{margin-top:0}
 
 dialog::backdrop{background:#16171c50}
+
+a.attention,a.product{color:var(--color-ink);text-decoration:none}
+a.attention:hover,a.product:hover{text-decoration:none}

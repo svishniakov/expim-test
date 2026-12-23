@@ -84,6 +84,7 @@ defmodule ExpimWeb.DashboardLive do
                 qty: "",
                 qty_error: nil,
                 receipt_confirmation: nil,
+                receipt_confirmation_key: nil,
                 operation_key: Ecto.UUID.generate()
               )
             end
@@ -114,7 +115,12 @@ defmodule ExpimWeb.DashboardLive do
   def handle_event("receipt_changed", %{"qty" => qty} = params, socket) do
     socket =
       socket
-      |> assign(qty: qty, qty_error: nil, receipt_confirmation: nil)
+      |> assign(
+        qty: qty,
+        qty_error: nil,
+        receipt_confirmation: nil,
+        receipt_confirmation_key: nil
+      )
 
     socket =
       case params["operation_key"] do
@@ -139,6 +145,7 @@ defmodule ExpimWeb.DashboardLive do
                 qty: "",
                 qty_error: nil,
                 receipt_confirmation: "На склад принято #{Format.int(receipt.qty)} шт.",
+                receipt_confirmation_key: receipt.operation_key,
                 operation_key: Ecto.UUID.generate()
               )
               |> load_state()
@@ -186,6 +193,7 @@ defmodule ExpimWeb.DashboardLive do
             show_reset: false,
             reset_error: false,
             receipt_confirmation: nil,
+            receipt_confirmation_key: nil,
             qty: "",
             qty_error: nil,
             day: 27,
@@ -564,6 +572,7 @@ defmodule ExpimWeb.DashboardLive do
       qty: "",
       qty_error: nil,
       receipt_confirmation: nil,
+      receipt_confirmation_key: nil,
       operation_key: Ecto.UUID.generate(),
       show_reset: false,
       reset_error: false,
@@ -574,7 +583,16 @@ defmodule ExpimWeb.DashboardLive do
   end
 
   defp load_state(socket) do
-    assign(socket, :snapshot, Inventory.snapshot())
+    snapshot = Inventory.snapshot()
+    socket = assign(socket, :snapshot, snapshot)
+    confirmation_key = socket.assigns[:receipt_confirmation_key]
+
+    if is_binary(confirmation_key) and
+         not Enum.any?(snapshot.receipts, &(&1.operation_key == confirmation_key)) do
+      assign(socket, receipt_confirmation: nil, receipt_confirmation_key: nil)
+    else
+      socket
+    end
   end
 
   defp parse_quantity(value) when is_binary(value) do
