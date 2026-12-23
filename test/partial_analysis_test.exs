@@ -125,7 +125,7 @@ defmodule ExpimWeb.PartialAnalysisTest do
 
       settings = open("/settings")
       progress = text(settings, "#progress")
-      assert progress =~ "Выводы готовы по 2 из 3 товаров"
+      assert progress =~ "Все три товара Выводы готовы по 2 из 3 товаров"
       assert progress =~ ~r/Белый мускус Вывод готов · \d{2}\.\d{2}\.\d{4}/
       assert progress =~ "#{@vanilla} Ответ отклонён"
       assert progress =~ ~r/Бергамот Вывод готов/

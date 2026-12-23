@@ -463,7 +463,7 @@ defmodule ExpimWeb.DashboardLive do
             <h2>Ход анализа</h2>
             <div role="status">
               <div class="ai-job">
-                <b>{@analyst.receipt_product || "Все три товара"}</b>
+                <b>{(!@analyst.partial? && @analyst.receipt_product) || "Все три товара"}</b>
                 <span>
                   <.analyst_mark phase={@analyst.phase} />
                   <%= cond do %>
