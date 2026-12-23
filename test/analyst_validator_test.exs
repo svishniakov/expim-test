@@ -402,4 +402,63 @@ defmodule Expim.AnalystValidatorTest do
 
     assert {:ok, _} = Validator.validate(comment, payload)
   end
+
+  test "wrong dates written as 28/12, 28-12, 28-му декабря and 28-го числа are rejected" do
+    {payload, response} =
+      response_for(%{"white_musk" => 220, "black_vanilla" => 420, "bergamot" => 360})
+
+    for text <- [
+          "Не хватит 410 шт., нехватка 28/12.",
+          "Не хватит 410 шт., нехватка 28-12.",
+          "Не хватит 410 шт., нехватка 28-му декабря.",
+          "Не хватит 410 шт., нехватка 28-го числа."
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
+      assert {:error, _} = Validator.validate(mutated, payload), "expected rejection for: #{text}"
+    end
+
+    for text <- [
+          "Не хватит 410 шт., нехватка 27/12.",
+          "Не хватит 410 шт., нехватка 27-12.",
+          "Не хватит 410 шт., нехватка 27-му декабря."
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
+      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for: #{text}"
+    end
+
+    correct_day_only =
+      update_product(response, "white_musk", fn product ->
+        Map.put(product, "basis", "Не хватит 410 шт., нехватка 27-го числа.")
+      end)
+
+    assert {:ok, _} = Validator.validate(correct_day_only, payload)
+  end
+
+  test "other scenario forecast numbers and dates are rejected even when they match historical facts" do
+    {payload, response} =
+      response_for(%{"white_musk" => 320, "black_vanilla" => 420, "bergamot" => 360})
+
+    assert {:ok, result} = Validator.validate(response, payload)
+    assert result["white_musk"]["deficit"] == 310
+    assert result["white_musk"]["first_shortage"] == "29.12"
+
+    for text <- [
+          "На складе 320 шт. при ожидаемом спросе 630 шт. до 07.01 не хватит 280 шт. Первая нехватка 31.12.",
+          "Дефицит 280 шт., нехватка 31.12.",
+          "Дефицит 280 шт.",
+          "Первая нехватка 31.12."
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
+      assert {:error, _} = Validator.validate(mutated, payload), "expected rejection for: #{text}"
+    end
+
+    for text <- [
+          "Продажи Wildberries 280 шт.; в прошлом сезоне 31 декабря спрос вырос до 40.",
+          "На складе 320 шт., продажи Ozon 784 шт., Wildberries 280 шт.; 31 декабря прошлого сезона спрос был 40 шт.",
+          "Дефицит 310 шт., первая нехватка 29.12, под риском 108 500 ₽."
+        ] do
+      mutated = update_product(response, "white_musk", &Map.put(&1, "basis", text))
+      assert {:ok, _} = Validator.validate(mutated, payload), "expected acceptance for: #{text}"
+    end
+  end
 end

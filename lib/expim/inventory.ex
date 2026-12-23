@@ -364,7 +364,17 @@ defmodule Expim.Inventory do
     last_ready_analysis =
       Repo.one(
         from a in Analysis,
+          as: :analysis,
           where: a.status == "ready",
+          where:
+            not exists(
+              from n in Analysis,
+                where:
+                  n.id != parent_as(:analysis).id and
+                    n.requested_at >= parent_as(:analysis).requested_at and
+                    n.requested_at <= parent_as(:analysis).completed_at,
+                select: 1
+            ),
           order_by: [desc: a.requested_at, desc: a.inserted_at, desc: a.id],
           limit: 1
       )

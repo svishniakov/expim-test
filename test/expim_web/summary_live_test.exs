@@ -196,6 +196,7 @@ defmodule ExpimWeb.SummaryLiveTest do
     assert html =~ "Восстановить демоданные?"
     assert html =~ "Остатки вернутся к исходным значениям. Журнал внеплановых приёмок очистится."
     assert html =~ ~s(phx-hook="ResetDialog")
+    refute html =~ ~s(class="shade")
     html = view |> element("#cancel-reset") |> render_click()
     refute html =~ "id=\"reset-dialog\""
     assert html =~ "1 500 шт."

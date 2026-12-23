@@ -250,7 +250,6 @@ defmodule ExpimWeb.DashboardLive do
     <% end %>
 
     <%= if @show_reset do %>
-      <div class="shade"></div>
       <dialog
         id="reset-dialog"
         phx-hook="ResetDialog"

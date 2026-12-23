@@ -4,9 +4,26 @@ defmodule Expim.Analyst.Validator do
   @risk_verdict "Есть риск дефицита"
   @no_risk_verdict "Риска дефицита нет"
 
-  @date_regex ~r/(?<!\d)(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])(?:\.(?:19|20)\d{2})?(?!\d)/u
+  @date_regex ~r/(?<!\d)(0[1-9]|[12]\d|3[01])[.\/-](0[1-9]|1[0-2])(?:[.\/-](?:19|20)\d{2})?(?!\d)/u
 
-  @text_date_regex ~r/(?<!\d)(\d{1,2})(?:\s*-\s*(?:го|ое|е))?\s+(январ[яь]|феврал[яь]|март[а]?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|август[а]?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв\.?|фев\.?|мар\.?|апр\.?|июн\.?|июл\.?|авг\.?|сент\.?|сен\.?|окт\.?|ноя\.?|дек\.?)(?!\p{L})(?:\s+(?:19|20)\d{2}(?:\s*(?:года?|г\.?))?)?/iu
+  @text_date_regex ~r/(?<!\d)(\d{1,2})(?:\s*-\s*(?:го|му|ую|ый|ой|ое|е))?\s+(январ[яь]|феврал[яь]|март[а]?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|август[а]?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв\.?|фев\.?|мар\.?|апр\.?|июн\.?|июл\.?|авг\.?|сент\.?|сен\.?|окт\.?|ноя\.?|дек\.?)(?!\p{L})(?:\s+(?:19|20)\d{2}(?:\s*(?:года?|г\.?))?)?/iu
+
+  @day_only_date_regex ~r/(?<!\d)(\d{1,2})(?:\s*-\s*(?:го|му|ую|ый|ой|ое|е))?\s+числа(?!\p{L})/iu
+
+  @date_context_markers [
+    "нехват",
+    "не хват",
+    "впервые",
+    "первая",
+    "первую",
+    "до начала продаж",
+    "срок",
+    "дефицит",
+    "прогноз",
+    "начн",
+    "останется",
+    "остаток"
+  ]
 
   @number_regex ~r/(?<!\d)-?\d+(?:[ \x{00A0}\x{202F}]\d{3})*(?:[.,]\d+)?/u
 
@@ -191,10 +208,10 @@ defmodule Expim.Analyst.Validator do
 
     with {:ok, comment_nums, comment_dates} <- strict_tokens(response["summary_comment"], facts),
          :ok <- require_present(comment_nums, deficit_key),
-         :ok <- require_present(comment_dates, first),
+         :ok <- require_date_present(comment_dates, first, facts),
          :ok <- forbid_number(comment_nums, risk_key),
          {:ok, action_nums, action_dates} <- strict_tokens(response["action"], facts),
-         :ok <- validate_strict_action(action_nums, action_dates, deficit_key, first) do
+         :ok <- validate_strict_action(action_nums, action_dates, deficit_key, first, facts) do
       :ok
     end
   end
@@ -207,20 +224,28 @@ defmodule Expim.Analyst.Validator do
     {nums, dates} = tokenize(text)
 
     cond do
-      not Enum.all?(nums, &MapSet.member?(facts.strict_numbers, &1)) -> {:error, :bad_fact}
-      not Enum.all?(dates, &MapSet.member?(facts.strict_dates, &1)) -> {:error, :bad_fact}
-      true -> {:ok, nums, dates}
+      not Enum.all?(nums, &MapSet.member?(facts.strict_numbers, &1)) ->
+        {:error, :bad_fact}
+
+      not Enum.all?(dates, &date_allowed?(&1, facts.strict_dates, facts)) ->
+        {:error, :bad_fact}
+
+      true ->
+        with :ok <- validate_other_scenario_mentions(text, facts) do
+          {:ok, nums, dates}
+        end
     end
   end
 
-  defp validate_strict_action(action_nums, action_dates, deficit_key, first_date) do
+  defp validate_strict_action(action_nums, action_dates, deficit_key, first_date, facts) do
     has_any = action_nums != [] or action_dates != []
 
     cond do
       not has_any ->
         :ok
 
-      Enum.member?(action_nums, deficit_key) and Enum.member?(action_dates, first_date) ->
+      Enum.member?(action_nums, deficit_key) and
+          Enum.any?(action_dates, &date_matches_target?(&1, first_date, facts)) ->
         :ok
 
       true ->
@@ -232,6 +257,42 @@ defmodule Expim.Analyst.Validator do
     if Enum.member?(list, value), do: :ok, else: {:error, :incomplete}
   end
 
+  defp require_date_present(list, value, facts) do
+    if Enum.any?(list, &date_matches_target?(&1, value, facts)),
+      do: :ok,
+      else: {:error, :incomplete}
+  end
+
+  defp date_matches_target?(token, target, facts) do
+    cond do
+      token == target ->
+        true
+
+      String.ends_with?(token, ".??") ->
+        String.starts_with?(target, String.slice(token, 0, 2)) and
+          MapSet.member?(facts.strict_dates, target)
+
+      true ->
+        false
+    end
+  end
+
+  defp date_allowed?(token, allowed, facts) do
+    cond do
+      MapSet.member?(allowed, token) ->
+        true
+
+      String.ends_with?(token, ".??") ->
+        first = facts.first_shortage
+
+        is_binary(first) and String.starts_with?(first, String.slice(token, 0, 2)) and
+          MapSet.member?(allowed, first)
+
+      true ->
+        false
+    end
+  end
+
   defp forbid_number(list, value) do
     if Enum.member?(list, value), do: {:error, :repeats_risk}, else: :ok
   end
@@ -240,10 +301,93 @@ defmodule Expim.Analyst.Validator do
     {nums, dates} = tokenize(text)
 
     cond do
-      not Enum.all?(nums, &MapSet.member?(facts.general_numbers, &1)) -> {:error, :bad_fact}
-      not Enum.all?(dates, &MapSet.member?(facts.general_dates, &1)) -> {:error, :bad_fact}
-      true -> :ok
+      not Enum.all?(nums, &MapSet.member?(facts.general_numbers, &1)) ->
+        {:error, :bad_fact}
+
+      not Enum.all?(dates, &date_allowed?(&1, facts.general_dates, facts)) ->
+        {:error, :bad_fact}
+
+      true ->
+        validate_other_scenario_mentions(text, facts)
     end
+  end
+
+  defp validate_other_scenario_mentions(text, facts) do
+    forbidden_number? =
+      Enum.any?(facts.other_numbers, fn {key, markers} ->
+        number_in_scenario_context?(text, key, markers)
+      end)
+
+    forbidden_date? =
+      Enum.any?(facts.other_dates, fn date ->
+        date_in_scenario_context?(text, date)
+      end)
+
+    if forbidden_number? or forbidden_date?, do: {:error, :bad_fact}, else: :ok
+  end
+
+  defp number_in_scenario_context?(text, key, markers) do
+    markers_pattern = Enum.join(markers, "|")
+    token_pattern = integer_token_pattern(key)
+
+    pattern = "(?:#{markers_pattern})[^.!?\\n]{0,18}?#{token_pattern}"
+
+    Regex.match?(Regex.compile!(pattern, "iu"), text)
+  end
+
+  defp date_in_scenario_context?(text, date) do
+    [day, month] = String.split(date, ".")
+
+    month_names =
+      @month_numbers
+      |> Enum.filter(fn {_name, number} -> number == String.to_integer(month) end)
+      |> Enum.map(fn {name, _number} -> Regex.escape(name) end)
+      |> Enum.join("|")
+
+    numeric =
+      "(?<!\\d)#{day}(?:\\.|/|-)#{month}(?:(?:\\.|/|-)(?:19|20)\\d{2})?(?!\\d)"
+
+    text_date =
+      "(?<!\\d)#{day}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+(?:#{month_names})\\.?(?!\\p{L})"
+
+    day_only =
+      "(?<!\\d)#{day}(?:\\s*-\\s*(?:го|му|ую|ый|ой|ое|е))?\\s+числа(?!\\p{L})"
+
+    token_pattern = "(?:#{numeric}|#{text_date}|#{day_only})"
+    markers_pattern = Enum.join(@date_context_markers, "|")
+
+    pattern =
+      "(?:(?:#{markers_pattern})[^.!?\\n]{0,18}?#{token_pattern}|#{token_pattern}[^.!?\\n]{0,15}?(?:#{markers_pattern}))"
+
+    Regex.match?(Regex.compile!(pattern, "iu"), text)
+  end
+
+  defp integer_token_pattern(key) do
+    digits = String.trim_leading(key, "-")
+    grouped = grouped_digits(digits)
+
+    variants =
+      [digits, grouped]
+      |> Enum.uniq()
+      |> Enum.map(fn variant ->
+        variant
+        |> String.split(" ")
+        |> Enum.map(&Regex.escape/1)
+        |> Enum.join("[ \\x{00A0}\\x{202F}]")
+      end)
+      |> Enum.join("|")
+
+    "(?<![\\d.,])(?:#{variants})(?![\\d.,])"
+  end
+
+  defp grouped_digits(digits) do
+    digits
+    |> String.graphemes()
+    |> Enum.reverse()
+    |> Enum.chunk_every(3)
+    |> Enum.map(fn chunk -> chunk |> Enum.reverse() |> Enum.join() end)
+    |> Enum.reverse()
+    |> Enum.join(" ")
   end
 
   defp build_facts(payload_product, selected) do
@@ -376,8 +520,44 @@ defmodule Expim.Analyst.Validator do
       general_numbers: general_numbers,
       general_dates: general_dates,
       strict_numbers: strict_numbers,
-      strict_dates: strict_dates
+      strict_dates: strict_dates,
+      first_shortage: chosen_first,
+      other_numbers: other_scenario_numbers(payload_product, selected),
+      other_dates: other_scenario_dates(payload_product, selected)
     }
+  end
+
+  defp other_scenario_numbers(payload_product, selected) do
+    other_scenarios = other_scenarios(payload_product, selected)
+
+    fields = [
+      {"demand", ["спрос", "прогноз"]},
+      {"deficit", ["дефицит", "нехватк", "не хват", "хватит", "прогноз"]},
+      {"leftover", ["останется"]},
+      {"risk", ["риск", "доход"]}
+    ]
+
+    for scenario <- other_scenarios,
+        {field, markers} <- fields,
+        value = scenario[field],
+        is_integer(value),
+        value > 0,
+        value != selected[field] do
+      {Integer.to_string(value), markers}
+    end
+    |> Enum.uniq()
+  end
+
+  defp other_scenario_dates(payload_product, selected) do
+    other_scenarios(payload_product, selected)
+    |> Enum.map(& &1["first_shortage"])
+    |> Enum.filter(fn date -> is_binary(date) and date != selected["first_shortage"] end)
+    |> Enum.uniq()
+  end
+
+  defp other_scenarios(payload_product, selected) do
+    (get_in(payload_product, ["forecast", "scenarios"]) || [])
+    |> Enum.reject(&(&1["id"] == selected["id"]))
   end
 
   defp early_remaining(payload_product, selected) do
@@ -398,13 +578,15 @@ defmodule Expim.Analyst.Validator do
   defp tokenize(text) when is_binary(text) do
     numeric_dates = extract_numeric_dates(text)
     text_dates = extract_text_dates(text)
+    day_only_dates = extract_day_only_dates(text)
 
     cleaned =
       text
       |> then(&Regex.replace(@date_regex, &1, " "))
       |> then(&Regex.replace(@text_date_regex, &1, " "))
+      |> then(&Regex.replace(@day_only_date_regex, &1, " "))
 
-    {extract_numbers(cleaned), numeric_dates ++ text_dates}
+    {extract_numbers(cleaned), numeric_dates ++ text_dates ++ day_only_dates}
   end
 
   defp tokenize(_), do: {[], []}
@@ -413,6 +595,12 @@ defmodule Expim.Analyst.Validator do
     @date_regex
     |> Regex.scan(text, capture: :all_but_first)
     |> Enum.map(fn [day, month] -> day <> "." <> month end)
+  end
+
+  defp extract_day_only_dates(text) do
+    @day_only_date_regex
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.map(fn [day] -> String.pad_leading(day, 2, "0") <> ".??" end)
   end
 
   defp extract_text_dates(text) do
