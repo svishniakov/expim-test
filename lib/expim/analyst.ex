@@ -8,25 +8,24 @@ defmodule Expim.Analyst do
   require Logger
 
   @stages ~w(http response structure validation forecast config internal)a
-  @codes ~w(http_status transport_error task_exit timeout client_exception empty_body whitespace_body invalid_envelope_json invalid_envelope finish_length unexpected_finish_reason invalid_content empty_content whitespace_content truncated_json invalid_json non_object_json invalid_response invalid_products product_count product_id duplicate_product invalid_product_entry missing_field invalid_field_type empty_field field_mismatch bad_number bad_date other_scenario_fact bad_action missing_deficit_mention missing_shortage_date repeats_risk unexpected_comment order_complete exception no_key)a
-  @fields ~w(response products verdict action_kind deficit leftover risk expedite_qty first_shortage basis action changes summary_comment)a
+  @codes ~w(http_status transport_error task_exit timeout client_exception empty_body whitespace_body invalid_envelope_json invalid_envelope finish_length unexpected_finish_reason invalid_content empty_content whitespace_content truncated_json invalid_json non_object_json invalid_response invalid_products missing_product duplicate_product missing_field invalid_field_type empty_field field_mismatch number_in_text order_advice exception interrupted no_key)a
+  @fields ~w(response products verdict action_kind basis action changes summary_comment)a
   @finish_reasons ~w(stop length content_filter tool_calls insufficient_system_resource unknown other)a
+  @usage_keys [:finish_reason, :prompt_tokens, :completion_tokens, :total_tokens]
 
   def system_prompt, do: Prompt.system_prompt()
 
-  def user_message(payload), do: Prompt.user_message(payload)
-
-  def request_body(payload) do
+  def request_body(payload, ids \\ DemoData.product_ids()) do
     %{
       "model" => "deepseek-flash",
       "messages" => [
         %{"role" => "system", "content" => system_prompt()},
-        %{"role" => "user", "content" => user_message(payload)}
+        %{"role" => "user", "content" => Prompt.user_message(payload, ids)}
       ],
       "response_format" => %{"type" => "json_object"},
       "stream" => false,
-      "reasoning_effort" => "low",
-      "max_tokens" => 8192
+      "thinking" => %{"type" => "disabled"},
+      "max_tokens" => 2048
     }
   end
 
@@ -44,52 +43,88 @@ defmodule Expim.Analyst do
     end
   end
 
+  def interrupted_error(duration_ms) do
+    error =
+      format_diagnostic(%{stage: :internal, code: :interrupted, duration_ms: duration_ms})
+
+    Logger.warning("analyst_failure #{error}")
+    error
+  end
+
   def run(analysis_id) do
+    started = System.monotonic_time(:millisecond)
+
     try do
       case Repo.get(Analysis, analysis_id) do
         %Analysis{status: "pending"} = analysis ->
-          execute(analysis)
+          execute(analysis, started)
 
         _ ->
           :ok
       end
     rescue
       _error ->
-        fail(analysis_id, "unavailable", %{stage: :internal, code: :exception})
+        fail(analysis_id, "unavailable", %{stage: :internal, code: :exception}, started)
         :ok
     catch
       _kind, _reason ->
-        fail(analysis_id, "unavailable", %{stage: :internal, code: :exception})
+        fail(analysis_id, "unavailable", %{stage: :internal, code: :exception}, started)
         :ok
     end
   end
 
-  defp execute(analysis) do
+  defp execute(analysis, started) do
     if configured?() do
       payload = Analysis.payload(analysis)
+      accepted = Analysis.accepted(analysis)
 
-      case Client.complete(payload) do
+      missing =
+        payload["products"]
+        |> Enum.map(& &1["id"])
+        |> Enum.reject(&Map.has_key?(accepted, &1))
+
+      case Client.complete(payload, missing) do
         {:ok, response, meta} ->
           Expim.Inventory.broadcast_checking(analysis.id)
 
-          case Validator.validate_detailed(response, payload) do
-            {:ok, result} ->
-              finish(analysis.id, "ready", nil, result)
+          case Validator.validate(response, payload, missing) do
+            {:ok, fresh, rejected} ->
+              conclude(analysis.id, Map.merge(fresh, accepted), rejected, meta, started)
 
             {:error, detail} ->
-              fail(analysis.id, "invalid", validation_diagnostic(detail, meta))
+              fail(
+                analysis.id,
+                "invalid",
+                Map.merge(detail, Map.take(meta, @usage_keys)),
+                started
+              )
           end
 
         {:error, diagnostic} ->
-          fail(analysis.id, failure_status(diagnostic), diagnostic)
+          fail(analysis.id, failure_status(diagnostic), diagnostic, started)
       end
     else
-      fail(
-        analysis.id,
-        "unconfigured",
-        %{stage: :config, code: :no_key}
-      )
+      fail(analysis.id, "unconfigured", %{stage: :config, code: :no_key}, started)
     end
+  end
+
+  defp conclude(analysis_id, result, [], meta, started) do
+    parts =
+      []
+      |> append_usage(meta)
+      |> append_integer("duration_ms", elapsed(started))
+
+    Logger.info("analyst_attempt #{Enum.join(parts, " ")}")
+    finish(analysis_id, "ready", nil, result)
+  end
+
+  defp conclude(analysis_id, result, rejected, meta, started) do
+    usage = Map.put(Map.take(meta, @usage_keys), :duration_ms, elapsed(started))
+    errors = Enum.map(rejected, &format_diagnostic(Map.merge(&1, usage)))
+    Enum.each(errors, &Logger.warning("analyst_failure #{&1}"))
+
+    result = if result == %{}, do: nil, else: result
+    finish(analysis_id, "invalid", Enum.join(errors, "\n"), result)
   end
 
   defp failure_status(%{stage: :config, code: :no_key}), do: "unconfigured"
@@ -101,20 +136,13 @@ defmodule Expim.Analyst do
 
   defp failure_status(_diagnostic), do: "unavailable"
 
-  defp validation_diagnostic(detail, meta) do
-    detail
-    |> Map.take([:stage, :code, :product_id, :field])
-    |> Map.merge(
-      Map.take(meta, [:finish_reason, :prompt_tokens, :completion_tokens, :total_tokens])
-    )
-    |> Map.update(:product_id, nil, &safe_product_id/1)
-  end
-
-  defp fail(analysis_id, status, diagnostic) do
-    error = format_diagnostic(diagnostic)
+  defp fail(analysis_id, status, diagnostic, started) do
+    error = format_diagnostic(Map.put(diagnostic, :duration_ms, elapsed(started)))
     Logger.warning("analyst_failure #{error}")
     finish(analysis_id, status, error, nil)
   end
+
+  defp elapsed(started), do: System.monotonic_time(:millisecond) - started
 
   defp format_diagnostic(diagnostic) do
     [
@@ -122,13 +150,19 @@ defmodule Expim.Analyst do
       "code=#{safe_atom(diagnostic[:code], @codes)}"
     ]
     |> append_integer("http_status", diagnostic[:http_status])
+    |> append_usage(diagnostic)
+    |> append_product(diagnostic[:product_id])
+    |> append_field(diagnostic[:field])
+    |> append_integer("duration_ms", diagnostic[:duration_ms])
+    |> Enum.join(" ")
+  end
+
+  defp append_usage(parts, diagnostic) do
+    parts
     |> append_atom("finish_reason", diagnostic[:finish_reason], @finish_reasons)
     |> append_integer("prompt_tokens", diagnostic[:prompt_tokens])
     |> append_integer("completion_tokens", diagnostic[:completion_tokens])
     |> append_integer("total_tokens", diagnostic[:total_tokens])
-    |> append_product(diagnostic[:product_id])
-    |> append_field(diagnostic[:field])
-    |> Enum.join(" ")
   end
 
   defp append_integer(parts, _name, value) when not is_integer(value), do: parts
@@ -173,12 +207,6 @@ defmodule Expim.Analyst do
 
   defp safe_atom(_value, _allowed), do: "unknown"
 
-  defp safe_product_id(product_id) when is_binary(product_id) do
-    if product_id in DemoData.product_ids(), do: product_id, else: nil
-  end
-
-  defp safe_product_id(_product_id), do: nil
-
   def finish(analysis_id, status, error, result) do
     count =
       case Repo.transaction(fn ->
@@ -186,7 +214,7 @@ defmodule Expim.Analyst do
 
              updates =
                [status: status, completed_at: now, error: error]
-               |> maybe_put_result(result)
+               |> maybe_put_result(result, now)
 
              {count, _} =
                Repo.update_all(
@@ -207,9 +235,15 @@ defmodule Expim.Analyst do
     :ok
   end
 
-  defp maybe_put_result(updates, nil), do: updates
+  defp maybe_put_result(updates, nil, _now), do: updates
 
-  defp maybe_put_result(updates, result) do
-    Keyword.put(updates, :result_json, Jason.encode!(result))
+  defp maybe_put_result(updates, result, now) do
+    stamped =
+      Map.new(result, fn
+        {id, %{} = entry} -> {id, Map.put_new(entry, "accepted_at", DateTime.to_iso8601(now))}
+        other -> other
+      end)
+
+    Keyword.put(updates, :result_json, Jason.encode!(stamped))
   end
 end

@@ -50,7 +50,8 @@ defmodule ExpimWeb.ProductLiveTest do
 
     analyst = text(view, "#analyst-card")
     assert analyst =~ "Есть риск дефицита"
-    assert analyst =~ "Уточнить у поставщика, можно ли получить 510 шт."
+    assert analyst =~ "Узнайте у поставщика, можно ли получить недостающее из заказа раньше."
+    assert analyst =~ "Расчёт приложения Запросить раньше: 510 шт. из 600 шт. в пути"
     assert analyst =~ ~r/Обновлено \d{2}\.\d{2}\.\d{4} в \d{2}:\d{2} МСК/
     assert text(view, ".purchase") =~ "Товар может закончиться 25 декабря"
     assert text(view, ".purchase") =~ "178 500 ₽"
@@ -276,7 +277,7 @@ defmodule ExpimWeb.ProductLiveTest do
     wait_until(fn -> Repo.get(Analysis, id).status == "ready" end)
 
     card = wait_render(view, "Есть риск дефицита") && text(view, "#analyst-card")
-    assert card =~ "410 шт. до начала продаж 27.12"
+    assert card =~ "410 шт. из 600 шт. в пути, к утру 27 декабря"
     assert card =~ ~r/Обновлено \d{2}\.\d{2}\.\d{4} в \d{2}:\d{2} МСК/
     assert has_element?(view, ~s(#analyst-card[data-state="ready"]))
   end
@@ -325,7 +326,12 @@ defmodule ExpimWeb.ProductLiveTest do
       ] do
     test "a failed analysis (#{mode}) explains itself and is retried once from two tabs" do
       Application.put_env(:expim, :analyst_sync, true)
-      FakeApi.set_mode(%{"mode" => unquote(mode)})
+
+      FakeApi.set_mode(%{
+        "mode" => unquote(mode),
+        "product" => "white_musk,black_vanilla,bergamot"
+      })
+
       assert {:ok, _} = Analyst.bootstrap()
 
       first = open()

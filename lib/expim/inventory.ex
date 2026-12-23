@@ -261,6 +261,7 @@ defmodule Expim.Inventory do
 
       failed.kind
       |> analysis_attrs(state, subject, Clock.now())
+      |> Map.put(:result_json, failed.result_json)
       |> then(&Analysis.changeset(%Analysis{}, &1))
       |> Repo.insert!()
     end)
@@ -271,8 +272,9 @@ defmodule Expim.Inventory do
     end
   end
 
-  def retryable?(%Analysis{status: status}) when status in ["unavailable", "invalid"],
-    do: Expim.Analyst.configured?()
+  def retryable?(%Analysis{status: status})
+      when status in ["unavailable", "invalid", "interrupted"],
+      do: Expim.Analyst.configured?()
 
   def retryable?(_analysis), do: false
 
@@ -294,7 +296,7 @@ defmodule Expim.Inventory do
           from a in Analysis,
             where:
               a.state_key == ^state_key and a.kind == "baseline" and
-                a.status in ["pending", "ready"],
+                (a.status in ["pending", "ready"] or not is_nil(a.result_json)),
             order_by: [desc: a.requested_at, desc: a.inserted_at, desc: a.id],
             limit: 1
         )
@@ -327,26 +329,24 @@ defmodule Expim.Inventory do
   def bootstrap do
     transaction(fn ->
       now = Clock.now()
-
-      Repo.update_all(
-        from(a in Analysis, where: a.status == "pending"),
-        set: [status: "interrupted", completed_at: now, error: "interrupted"]
-      )
+      interrupt_pending(now)
 
       receipts = all_receipts()
       state = current_state(receipts)
       state_key = state.state_key
 
-      ready =
+      kept =
         Repo.one(
           from a in Analysis,
-            where: a.state_key == ^state_key and a.status == "ready",
+            where:
+              a.state_key == ^state_key and
+                (a.status == "ready" or not is_nil(a.result_json)),
             order_by: [desc: a.requested_at, desc: a.inserted_at, desc: a.id],
             limit: 1
         )
 
-      if ready do
-        {:existing, ready}
+      if kept do
+        {:existing, kept}
       else
         {kind, subject} =
           case List.last(receipts) do
@@ -373,6 +373,22 @@ defmodule Expim.Inventory do
       {:error, _reason} ->
         {:error, :storage}
     end
+  end
+
+  defp interrupt_pending(now) do
+    from(a in Analysis, where: a.status == "pending")
+    |> Repo.all()
+    |> Enum.each(fn analysis ->
+      duration_ms = DateTime.diff(now, analysis.requested_at, :millisecond)
+
+      analysis
+      |> Ecto.Changeset.change(
+        status: "interrupted",
+        completed_at: now,
+        error: Expim.Analyst.interrupted_error(duration_ms)
+      )
+      |> Repo.update!()
+    end)
   end
 
   def snapshot do
@@ -433,24 +449,14 @@ defmodule Expim.Inventory do
         products_count: length(products)
       },
       current_analysis: current_analysis,
+      results: Map.take(Analysis.accepted(current_analysis), DemoData.product_ids()),
       last_ready_analysis: last_ready_analysis,
       latest_receipt: List.first(receipts_desc),
       status: current_status(current_analysis, last_ready_analysis)
     }
   end
 
-  def result_for(snapshot, product_id) do
-    case snapshot.current_analysis do
-      %Analysis{status: "ready"} = analysis ->
-        case Analysis.result(analysis) do
-          %{} = result -> Map.get(result, product_id)
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
+  def result_for(snapshot, product_id), do: Map.get(snapshot.results, product_id)
 
   def status_message(:preparing), do: "Готовим рекомендации."
 
@@ -478,7 +484,11 @@ defmodule Expim.Inventory do
 
   defp current_status(%Analysis{status: "ready"}, _), do: :ready
   defp current_status(%Analysis{status: "invalid"}, _), do: :invalid
-  defp current_status(%Analysis{status: "unavailable"}, _), do: :unavailable
+
+  defp current_status(%Analysis{status: status}, _)
+       when status in ["unavailable", "interrupted"],
+       do: :unavailable
+
   defp current_status(%Analysis{status: "unconfigured"}, _), do: :unconfigured
   defp current_status(_, _), do: :preparing
 

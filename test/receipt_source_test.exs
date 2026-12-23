@@ -127,7 +127,11 @@ defmodule Expim.ReceiptSourceTest do
   for {mode, status} <- [{"error", "unavailable"}, {"bad_number", "invalid"}] do
     test "one retry after #{status} sends one request and records no receipt" do
       Application.put_env(:expim, :analyst_sync, true)
-      FakeApi.set_mode(%{"mode" => unquote(mode)})
+
+      FakeApi.set_mode(%{
+        "mode" => unquote(mode),
+        "product" => "white_musk,black_vanilla,bergamot"
+      })
 
       assert {:ok, %{analysis: failed}} =
                Inventory.create_receipt("white_musk", 100, "retry-receipt")
