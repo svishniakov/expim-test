@@ -1,10 +1,12 @@
 defmodule ExpimWeb.DashboardLive do
   use Phoenix.LiveView
 
-  import Phoenix.Component
   import ExpimWeb.Components
 
-  alias Expim.{Analyst, Clock, DemoData, Format, Inventory}
+  alias Expim.{Analyst, DemoData, Format, Inventory, Receipt, Sales}
+
+  @quantity_error "Введите целое число штук больше нуля."
+  @demo_date ~D[2026-10-28]
 
   @impl true
   def mount(_params, session, socket) do
@@ -30,158 +32,145 @@ defmodule ExpimWeb.DashboardLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    action = socket.assigns.live_action
-    previous_action = socket.assigns.current_action
-    previous_path = socket.assigns.current_path
-
-    case action do
-      :summary ->
-        socket =
-          socket
-          |> assign(
-            product_id: nil,
-            show_reset: false,
-            reset_error: false,
-            current_action: :summary,
-            current_path: "/summary"
-          )
-          |> load_state()
-
-        {:noreply, socket}
-
-      :settings ->
-        return_to =
-          if previous_action in [nil, :settings] do
-            socket.assigns.return_to || "/summary"
-          else
-            previous_path
-          end
-
-        socket =
-          socket
-          |> assign(
-            show_reset: false,
-            reset_error: false,
-            return_to: return_to,
-            current_action: :settings,
-            current_path: "/settings"
-          )
-          |> load_state()
-
-        {:noreply, socket}
-
-      :product ->
-        product_id = params["id"]
-
-        if DemoData.product(product_id) do
-          socket =
-            if previous_action == :settings do
-              assign(socket, product_id: product_id)
-            else
-              assign(socket,
-                product_id: product_id,
-                day: 27,
-                qty: "",
-                qty_error: nil,
-                receipt_confirmation: nil,
-                receipt_confirmation_key: nil,
-                operation_key: Ecto.UUID.generate()
-              )
-            end
-
-          socket =
-            socket
-            |> assign(
-              current_action: :product,
-              current_path: "/products/" <> product_id
-            )
-            |> load_state()
-
-          {:noreply, socket}
-        else
-          {:noreply, push_navigate(socket, to: "/summary")}
+    case {socket.assigns.live_action, params} do
+      {:product, %{"id" => id} = params} ->
+        case DemoData.product(id) do
+          nil -> {:noreply, push_navigate(socket, to: "/summary")}
+          product -> {:noreply, open_product(socket, product, params["date"])}
         end
+
+      {:settings, _params} ->
+        {:noreply, open_settings(socket)}
+
+      {:summary, _params} ->
+        {:noreply, open_summary(socket)}
     end
   end
 
-  @impl true
-  def handle_event("set_day", %{"day" => day}, socket) do
-    case Integer.parse(to_string(day)) do
-      {value, ""} when value in 0..27 -> {:noreply, assign(socket, :day, value)}
-      _ -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("receipt_changed", %{"qty" => qty} = params, socket) do
-    socket =
-      socket
-      |> assign(
-        qty: qty,
-        qty_error: nil,
-        receipt_confirmation: nil,
-        receipt_confirmation_key: nil
-      )
-
-    socket =
-      case params["operation_key"] do
-        key when is_binary(key) and key != "" -> assign(socket, :operation_key, key)
-        _ -> socket
+  defp open_summary(socket) do
+    focus =
+      case socket.assigns do
+        %{current_action: :product, product_id: nil} -> "page-title"
+        %{current_action: :product, product_id: id} -> "row-" <> id
+        %{current_action: :settings} -> "page-title"
+        _ -> nil
       end
 
-    {:noreply, socket}
+    socket
+    |> assign(
+      product_id: nil,
+      current_action: :summary,
+      current_path: "/summary",
+      dialog: nil
+    )
+    |> focus_page(focus)
+    |> load_state()
   end
 
-  def handle_event("receipt_submit", params, socket) do
-    qty = Map.get(params, "qty", socket.assigns.qty)
-    operation_key = Map.get(params, "operation_key", socket.assigns.operation_key)
+  defp open_settings(socket) do
+    %{current_action: previous, current_path: path} = socket.assigns
 
-    case parse_quantity(qty) do
-      {:ok, quantity} ->
-        case Inventory.create_receipt(socket.assigns.product_id, quantity, operation_key) do
-          {:ok, %{receipt: receipt}} ->
-            socket =
-              socket
-              |> assign(
-                qty: "",
-                qty_error: nil,
-                receipt_confirmation: "На склад принято #{Format.int(receipt.qty)} шт.",
-                receipt_confirmation_key: receipt.operation_key,
-                operation_key: Ecto.UUID.generate()
-              )
-              |> load_state()
+    return_to =
+      if previous in [nil, :settings], do: socket.assigns.return_to, else: path
 
-            {:noreply, socket}
+    socket
+    |> assign(
+      return_to: return_to,
+      current_action: :settings,
+      current_path: "/settings",
+      dialog: nil
+    )
+    |> focus_page(previous && "page-title")
+    |> load_state()
+  end
 
-          {:error, :storage} ->
-            {:noreply,
-             assign(socket,
-               qty: qty,
-               qty_error: "Приёмка не сохранена. Попробуйте ещё раз."
-             )}
+  defp open_product(socket, product, date) do
+    %{current_action: previous, product_id: previous_id, period: period} = socket.assigns
+    returning? = previous == :settings and previous_id == product.id
 
-          {:error, _reason} ->
-            {:noreply,
-             assign(socket,
-               qty: qty,
-               qty_error: "Введите целое число штук больше нуля."
-             )}
-        end
+    day =
+      cond do
+        day = day_from_date(date, period) -> day
+        returning? -> socket.assigns.day
+        true -> default_day(product, period)
+      end
 
-      :error ->
-        {:noreply,
-         assign(socket,
-           qty: qty,
-           qty_error: "Введите целое число штук больше нуля."
-         )}
+    socket
+    |> assign(
+      product_id: product.id,
+      day: day,
+      current_action: :product,
+      current_path: "/products/" <> product.id,
+      dialog: nil
+    )
+    |> focus_page(previous && "page-title")
+    |> load_state()
+  end
+
+  defp focus_page(socket, nil), do: socket
+  defp focus_page(socket, id), do: push_event(socket, "focus", %{id: id, top: true})
+
+  @impl true
+  def handle_event("set_period", %{"period" => value}, socket) do
+    case parse_integer(value) do
+      period when period in [7, 14, 30] ->
+        {:noreply, set_period(socket, period)}
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
-  def handle_event("open_reset", _params, socket) do
-    {:noreply, assign(socket, show_reset: true, reset_error: false)}
+  def handle_event("chart_mode", %{"mode" => mode}, socket) when mode in ["money", "units"] do
+    {:noreply, assign(socket, :chart_mode, mode)}
   end
 
-  def handle_event("cancel_reset", _params, socket) do
-    {:noreply, assign(socket, show_reset: false, reset_error: false)}
+  def handle_event("chart_day", %{"day" => value}, socket) do
+    {:noreply, assign_day(socket, :cursor, value)}
+  end
+
+  def handle_event(event, %{"day" => value}, socket) when event in ["track_day", "pick_day"] do
+    {:noreply, assign_day(socket, :day, value)}
+  end
+
+  def handle_event("open", %{"dialog" => dialog}, socket) do
+    {:noreply, open_dialog(socket, dialog)}
+  end
+
+  def handle_event("close_dialog", _params, socket) do
+    {:noreply, assign(socket, dialog: nil, reset_error: false)}
+  end
+
+  def handle_event("calc_changed", %{"early" => early}, socket) do
+    {:noreply, assign(socket, :early, early)}
+  end
+
+  def handle_event("calc_set", %{"early" => early}, socket) do
+    {:noreply, assign(socket, :early, early)}
+  end
+
+  def handle_event("receipt_changed", params, socket) do
+    {:noreply, socket |> assign_receipt(params) |> assign(:qty_error, nil)}
+  end
+
+  def handle_event("receipt_sample", %{"qty" => qty}, socket) do
+    {:noreply, assign(socket, qty: qty, qty_error: nil)}
+  end
+
+  def handle_event("receipt_submit", params, %{assigns: %{product_id: id}} = socket)
+      when is_binary(id) do
+    {:noreply, socket |> assign_receipt(params) |> submit_receipt()}
+  end
+
+  def handle_event("retry", %{"id" => analysis_id}, socket) do
+    case Inventory.retry_analysis(analysis_id) do
+      {:ok, _analysis} ->
+        {:noreply,
+         socket |> load_state() |> push_event("focus", %{id: "analyst-card", top: false})}
+
+      {:error, _reason} ->
+        {:noreply, load_state(socket)}
+    end
   end
 
   def handle_event("confirm_reset", _params, socket) do
@@ -190,21 +179,18 @@ defmodule ExpimWeb.DashboardLive do
         socket =
           socket
           |> assign(
-            show_reset: false,
+            dialog: nil,
             reset_error: false,
-            receipt_confirmation: nil,
-            receipt_confirmation_key: nil,
-            qty: "",
-            qty_error: nil,
-            day: 27,
-            operation_key: Ecto.UUID.generate()
+            cursor: Sales.last_day(),
+            product_id: nil
           )
           |> load_state()
+          |> push_patch(to: "/summary")
 
         {:noreply, socket}
 
       {:error, :storage} ->
-        {:noreply, assign(socket, reset_error: true)}
+        {:noreply, assign(socket, :reset_error, true)}
     end
   end
 
@@ -213,9 +199,16 @@ defmodule ExpimWeb.DashboardLive do
     {:noreply, redirect(socket, to: "/logout")}
   end
 
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
   @impl true
   def handle_info({:inventory_changed}, socket) do
     {:noreply, load_state(socket)}
+  end
+
+  def handle_info({:analysis_checking, analysis_id}, socket) do
+    socket = assign(socket, :checking_id, analysis_id)
+    {:noreply, assign(socket, :analyst, analyst_state(socket.assigns.snapshot, analysis_id))}
   end
 
   def handle_info({:session_closed, token}, socket) do
@@ -228,300 +221,238 @@ defmodule ExpimWeb.DashboardLive do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
+  defp set_period(socket, period) do
+    first = Sales.first_day(period)
+    %{cursor: cursor, day: day, product_id: product_id} = socket.assigns
+
+    day =
+      cond do
+        is_nil(product_id) -> day
+        day >= first -> day
+        true -> default_day(DemoData.product(product_id), period)
+      end
+
+    assign(socket,
+      period: period,
+      cursor: if(cursor >= first, do: cursor, else: Sales.last_day()),
+      day: day
+    )
+  end
+
+  defp assign_day(socket, key, value) do
+    day = parse_integer(value)
+
+    if is_integer(day) and day >= Sales.first_day(socket.assigns.period) and
+         day <= Sales.last_day() do
+      assign(socket, key, day)
+    else
+      socket
+    end
+  end
+
+  defp open_dialog(socket, "help"), do: assign(socket, :dialog, :help)
+
+  defp open_dialog(socket, "reset"),
+    do: assign(socket, dialog: :reset, reset_error: false)
+
+  defp open_dialog(%{assigns: %{current_action: action}} = socket, "breakdown")
+       when action in [:summary, :product],
+       do: assign(socket, :dialog, :breakdown)
+
+  defp open_dialog(%{assigns: %{current_action: :product}} = socket, "calc"),
+    do: assign(socket, dialog: :calc, early: "0")
+
+  defp open_dialog(%{assigns: %{current_action: :product}} = socket, "receive") do
+    assign(socket,
+      dialog: :receive,
+      qty: "",
+      kind: "extra",
+      qty_error: nil,
+      operation_key: Ecto.UUID.generate()
+    )
+  end
+
+  defp open_dialog(socket, _dialog), do: socket
+
+  defp assign_receipt(socket, params) do
+    %{qty: qty, kind: kind, operation_key: key} = socket.assigns
+
+    assign(socket,
+      qty: text_param(params, "qty", qty),
+      kind: if(params["kind"] in Receipt.sources(), do: params["kind"], else: kind),
+      operation_key: text_param(params, "operation_key", key)
+    )
+  end
+
+  defp text_param(params, name, default) do
+    case params[name] do
+      value when is_binary(value) -> value
+      _ -> default
+    end
+  end
+
+  defp submit_receipt(socket) do
+    %{product_id: product_id, qty: qty, kind: kind, operation_key: key} = socket.assigns
+
+    result =
+      case parse_integer(String.trim(qty)) do
+        quantity when is_integer(quantity) and quantity > 0 ->
+          Inventory.create_receipt(product_id, quantity, key, kind)
+
+        _ ->
+          {:error, :invalid_quantity}
+      end
+
+    case result do
+      {:ok, _receipt} ->
+        socket
+        |> assign(
+          dialog: nil,
+          qty: "",
+          kind: "extra",
+          qty_error: nil,
+          operation_key: Ecto.UUID.generate()
+        )
+        |> load_state()
+        |> push_event("focus", %{id: "analyst-card", top: true})
+
+      {:error, {:over_order, remaining}} ->
+        socket
+        |> assign(
+          dialog: :receive,
+          qty_error: "Из этого заказа можно принять ещё не больше #{Format.qty(remaining)}"
+        )
+        |> load_state()
+
+      {:error, :storage} ->
+        assign(socket,
+          dialog: :receive,
+          qty_error: "Приёмка не сохранена. Попробуйте ещё раз."
+        )
+
+      {:error, _reason} ->
+        assign(socket, dialog: :receive, qty_error: @quantity_error)
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
-    <.header
-      settings={@live_action == :settings}
-      show_restore={@live_action == :summary}
-      return_to={@return_to}
-    />
+    <.app_header analyst={@analyst} />
 
-    <%= if @live_action == :summary do %>
-      <.summary_view snapshot={@snapshot} />
+    <%= case @live_action do %>
+      <% :summary -> %>
+        <.summary_page {assigns} />
+      <% :product -> %>
+        <.product_page {assigns} />
+      <% :settings -> %>
+        <.settings_page snapshot={@snapshot} analyst={@analyst} return_to={@return_to} />
     <% end %>
 
-    <%= if @live_action == :product do %>
-      <.product_view
-        snapshot={@snapshot}
-        product_id={@product_id}
-        day={@day}
-        qty={@qty}
-        qty_error={@qty_error}
-        receipt_confirmation={@receipt_confirmation}
-        operation_key={@operation_key}
+    <.dialogs {assigns} />
+    """
+  end
+
+  defp summary_page(assigns) do
+    ~H"""
+    <main class="shell page" id="page-summary">
+      <div class="title-row">
+        <div class="row">
+          <h1 id="page-title" tabindex="-1">Сводка</h1>
+          <span class="period-date">
+            {Format.day_range(Sales.first_day(@period), Sales.last_day())}
+          </span>
+        </div>
+        <.range_picker period={@period} />
+      </div>
+      <.totals products={@snapshot.products} period={@period} />
+      <div class="overview-grid">
+        <.sales_chart
+          products={@snapshot.products}
+          period={@period}
+          mode={@chart_mode}
+          cursor={@cursor}
+        />
+        <.attention
+          :for={product <- Enum.filter(@snapshot.products, & &1.at_risk)}
+          product={product}
+          analyst={@analyst}
+          advice={advice(@snapshot, product.id, "summary_comment")}
+        />
+        <.enough
+          :if={@snapshot.totals.at_risk_count == 0}
+          products={@snapshot.products}
+          analyst={@analyst}
+          advice={advice(@snapshot, last_accepted(@snapshot), "action")}
+        />
+      </div>
+      <.catalogue products={@snapshot.products} totals={@snapshot.totals} period={@period} />
+      <.journal id="journal" receipts={@snapshot.receipts} names={product_names(@snapshot)} />
+    </main>
+    """
+  end
+
+  defp product_page(assigns) do
+    product = Enum.find(assigns.snapshot.products, &(&1.id == assigns.product_id))
+    sum = Sales.period_total([product], assigns.period)
+
+    assigns =
+      assign(assigns,
+        product: product,
+        average: sum.sales / sum.units,
+        today: Sales.offer(product, Sales.today())
+      )
+
+    ~H"""
+    <main class="shell page" id={"page-" <> @product.id}>
+      <.link patch="/summary" class="text-link back" id="home">
+        <.icon name={:back} />К сводке
+      </.link>
+      <div class="sku-title new-head">
+        <h1 id="page-title" tabindex="-1"><.bottle product={@product} />{@product.name}</h1>
+        <div class="head-cost">
+          <span>Цена сегодня <b>{Format.rub(@today.price)}</b></span>
+          <span class="price-state">Без скидки</span>
+          <span>В среднем за {@period} дней <b id="average-price">{Format.rub(@average)}</b></span>
+        </div>
+      </div>
+      <.analyst_card
+        product={@product}
+        analyst={@analyst}
+        verdict={Inventory.result_for(@snapshot, @product.id)}
+        latest_receipt={@snapshot.latest_receipt}
       />
-    <% end %>
-
-    <%= if @live_action == :settings do %>
-      <.settings_view snapshot={@snapshot} />
-    <% end %>
-
-    <%= if @show_reset do %>
-      <dialog
-        id="reset-dialog"
-        phx-hook="ResetDialog"
-        aria-labelledby="question"
-        aria-describedby="warning"
-      >
-        <div class="dialog-head">
-          <h2 id="question">Восстановить демоданные?</h2>
-        </div>
-        <div class="dialog-body">
-          <p id="warning">
-            Остатки вернутся к исходным значениям. Журнал внеплановых приёмок очистится.
-          </p>
-          <div :if={@reset_error} role="alert" class="notice error">
-            <.icon name={:warn} />Демоданные не изменились. Попробуйте ещё раз.
-          </div>
-        </div>
-        <div class="dialog-actions">
-          <button type="button" class="btn" id="cancel-reset" phx-click="cancel_reset">Отмена</button>
-          <button type="button" class="btn primary" id="confirm-reset" phx-click="confirm_reset">Восстановить</button>
-        </div>
-      </dialog>
-    <% end %>
-    """
-  end
-
-  defp summary_view(assigns) do
-    assigns =
-      assigns
-      |> assign(:products_at_risk, Enum.filter(assigns.snapshot.products, & &1.at_risk))
-
-    ~H"""
-    <main class="workspace overview">
-      <h1 tabindex="-1">Сводка</h1>
-      <div class="summary">
-        <div class="metric">
-          <span>Продано за 28 дней</span>
-          <strong>
-            {Format.int(@snapshot.totals.sold_current)} шт.
-            <small>{@snapshot.totals.change_pct}</small>
-          </strong>
-          <p>
-            С 25.11 по 22.12 против {Format.int(@snapshot.totals.sold_previous)} шт. с 28.10 по 24.11
-          </p>
-        </div>
-        <div class="metric">
-          <span>На складе</span>
-          <strong>{Format.int(@snapshot.totals.stock)} шт.</strong>
-        </div>
-        <div class="metric">
-          <span>Товаров под риском</span>
-          <strong>{@snapshot.totals.at_risk_count} из {@snapshot.totals.products_count}</strong>
-        </div>
-      </div>
-
-      <div id="attention">
-        <.link
-          :for={product <- @products_at_risk}
-          patch={"/products/#{product.id}"}
-          class="panel attention"
-          data-item={product.id}
-        >
-          <span class="attention-name">
-            <.bottle product={product} />{product.name}
-          </span>
-          <span class="amount">
-            <span class="muted">Маржинальный доход под риском</span>
-            <strong>{Format.int(product.selected.risk)} ₽</strong>
-          </span>
-          <span class="comment">
-            <b>Комментарий ИИ-аналитика</b>
-            <span aria-live="polite">{card_comment(@snapshot, product)}</span>
-          </span>
-          <.icon name={:arrow} />
-        </.link>
-      </div>
-
-      <div class="panel table-wrap">
-        <table class="data-table catalog">
-          <thead>
-            <tr>
-              <th scope="col">Товар</th>
-              <th scope="col">Продано за 28 дней</th>
-              <th scope="col">Изменение</th>
-              <th scope="col">На складе</th>
-              <th scope="col">Спрос до поставки</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={product <- @snapshot.products}>
-              <td data-label="Товар">
-                <.link patch={"/products/#{product.id}"} class="product" data-item={product.id}>
-                  <.bottle product={product} />{product.name}
-                  <span :if={product.at_risk} class="badge warning">Под риском</span>
-                  <span class="chevron"><.icon name={:next} /></span>
-                </.link>
-              </td>
-              <td data-label="Продано за 28 дней">
-                {Format.int(product.stats.current_total)} шт.
-              </td>
-              <td data-label="Изменение">{product.stats.change_pct}</td>
-              <td data-label="На складе">{Format.int(product.stock)} шт.</td>
-              <td data-label="Спрос до поставки">
-                {Format.int(product.selected.demand)} шт.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <section class="journal">
-        <h3><.icon name={:log} />Журнал приёмок</h3>
-        <div class="panel table-wrap">
-          <%= if @snapshot.receipts == [] do %>
-            <div class="empty"><.icon name={:box} />Приёмок пока нет.</div>
-          <% else %>
-            <table class="data-table entries">
-              <thead>
-                <tr>
-                  <th scope="col">Дата и время</th>
-                  <th scope="col">Товар</th>
-                  <th scope="col">Принято, шт.</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr :for={receipt <- @snapshot.receipts}>
-                  <td data-label="Дата и время">
-                    <time>{Clock.format_journal(receipt.inserted_at)}</time>
-                  </td>
-                  <td data-label="Товар">{product_name(receipt.product_id)}</td>
-                  <td data-label="Принято, шт.">
-                    <b class="added">+{Format.int(receipt.qty)} шт.</b>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          <% end %>
-        </div>
+      <.price_history product={@product} period={@period} day={@day} />
+      <section class="report">
+        <.totals_heading period={@period} />
+        <.totals products={[@product]} period={@period} />
       </section>
+      <.stock_heading product={@product} />
+      <div class="product-grid">
+        <.purchase product={@product} />
+        <.pricing product={@product} period={@period} />
+      </div>
+      <.evidence product={@product} />
+      <.stock_history product={@product} />
+      <.platforms product={@product} period={@period} />
+      <.journal
+        id={"journal-" <> @product.id}
+        receipts={Enum.filter(@snapshot.receipts, &(&1.product_id == @product.id))}
+        names={product_names(@snapshot)}
+      />
     </main>
     """
   end
 
-  defp product_view(assigns) do
-    snapshot = assigns.snapshot
-    product = Enum.find(snapshot.products, &(&1.id == assigns.product_id))
-    verdict = product && Inventory.result_for(snapshot, product.id)
-    current = snapshot.current_analysis
-    latest = snapshot.latest_receipt
-
-    show_caption =
-      verdict != nil and current != nil and current.kind == "receipt" and
-        current.status == "ready" and
-        latest != nil and latest.product_id == product.id
-
-    assigns =
-      assigns
-      |> assign(:snapshot, snapshot)
-      |> assign(:product, product)
-      |> assign(:verdict, verdict)
-      |> assign(:current, current)
-      |> assign(:latest_receipt, latest)
-      |> assign(:show_caption, show_caption)
-
+  defp settings_page(assigns) do
     ~H"""
-    <main class="workspace">
-      <div class="page-heading">
-        <.link patch="/summary" class="btn" id="home"><.icon name={:arrow} />К сводке</.link>
-      </div>
-      <h1 class="row" tabindex="-1"><.bottle product={@product} />{@product.name}</h1>
-
-      <section class="detail">
-        <section class="review panel">
-          <div role="status" aria-atomic="true">
-            <div :if={@receipt_confirmation} class="notice success">
-              <.icon name={:check} />{@receipt_confirmation}
-            </div>
-            <div class="decision">
-              <%= if @verdict do %>
-                <div class="advice">
-                  <div :if={@show_caption} class="eyebrow">Вердикт ИИ-аналитика после приёмки</div>
-                  <div :if={@show_caption} class="muted">
-                    {@product.name} · +{Format.int(@latest_receipt.qty)} шт. · На складе {Format.int(
-                      @product.stock
-                    )} шт. · Анализ от {Clock.format_datetime(@current.completed_at)} МСК
-                  </div>
-                  <div class={["verdict", if(@product.at_risk, do: "warn", else: "good")]}>
-                    <.icon name={if @product.at_risk, do: :warn, else: :check} />
-                    {@verdict["verdict"]}
-                  </div>
-                  <div class="facts">
-                    <div class="fact">
-                      <span>Основание</span>
-                      <div>{@verdict["basis"]}</div>
-                    </div>
-                    <div class="fact">
-                      <span>Действие</span>
-                      <div><b>{@verdict["action"]}</b></div>
-                    </div>
-                    <div class="fact">
-                      <span>Что может измениться</span>
-                      <div>{@verdict["changes"]}</div>
-                    </div>
-                  </div>
-                </div>
-              <% else %>
-                <%= if @snapshot.status in [:preparing, :updating] do %>
-                  <.status_notice kind={:loading} text={decision_message(@snapshot, @product)} />
-                <% else %>
-                  <.status_notice kind={:error} text={Inventory.status_message(@snapshot.status)} />
-                <% end %>
-              <% end %>
-            </div>
-          </div>
-          <.forecast_section product={@product} status={@snapshot.status} />
-        </section>
-
-        <div class="stack">
-          <.purchases_section
-            product={@product}
-            latest_receipt={@latest_receipt}
-            status={@snapshot.status}
-          />
-
-          <form
-            class="panel block"
-            id="receipt"
-            phx-change="receipt_changed"
-            phx-submit="receipt_submit"
-          >
-            <h3><.icon name={:box} />Внеплановая приёмка</h3>
-            <div class="action">
-              <label class="field">
-                <span>Количество, шт.</span>
-                <input
-                  id="qty"
-                  name="qty"
-                  class="input"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  value={@qty}
-                  aria-describedby="error"
-                  aria-invalid={@qty_error && "true"}
-                />
-              </label>
-              <button class="btn primary" type="submit">Принять на склад</button>
-            </div>
-            <input type="hidden" name="operation_key" value={@operation_key} />
-            <div id="error" role="alert" class={@qty_error && "field-error"}>{@qty_error}</div>
-          </form>
+    <main class="shell page settings" id="page-settings">
+      <div class="title-row">
+        <div class="row">
+          <h1 id="page-title" tabindex="-1">Настройки ИИ-аналитика</h1>
+          <span class="period-date">Только для чтения</span>
         </div>
-
-        <.sales_section product={@product} day={@day} />
-      </section>
-    </main>
-    """
-  end
-
-  defp settings_view(assigns) do
-    ~H"""
-    <main class="workspace settings">
-      <div class="page-heading">
-        <h1>Настройки ИИ-аналитика</h1>
-        <span class="muted">Только для чтения</span>
+        <.link patch={@return_to} class="btn" id="back">Вернуться к аналитике</.link>
       </div>
       <div class="hero">
         <section class="panel block prompt">
@@ -529,6 +460,22 @@ defmodule ExpimWeb.DashboardLive do
           <div class="prompt-body">{Analyst.system_prompt()}</div>
         </section>
         <div class="stack">
+          <section class="panel block" id="progress" data-state={@analyst.phase}>
+            <h2>Ход анализа</h2>
+            <div role="status">
+              <div class="ai-job">
+                <b>{@analyst.receipt_product || "Все три товара"}</b>
+                <span>
+                  <.analyst_mark phase={@analyst.phase} />
+                  <%= if @analyst.phase == :ready do %>
+                    Готово · {Expim.Clock.format_datetime(@analyst.completed_at)} МСК
+                  <% else %>
+                    {@analyst.headline}
+                  <% end %>
+                </span>
+              </div>
+            </div>
+          </section>
           <.last_analysis_panel snapshot={@snapshot} analysis={@snapshot.last_ready_analysis} />
           <section class="panel block">
             <dl class="info">
@@ -540,11 +487,11 @@ defmodule ExpimWeb.DashboardLive do
               </dd>
               <dt>Что получает ИИ-аналитик</dt>
               <dd>
-                По каждому аромату передаём продажи по площадкам за два периода, динамику по неделям, типичный день, акции и сравнение с прошлым сезоном.
+                По каждому аромату передаём продажи по площадкам за два периода, динамику по неделям, типичный день, цены и затраты, акции по дням и сравнение с прошлым сезоном.
               </dd>
               <dt>Запас и закупки</dt>
               <dd>
-                Остатки, даты и объёмы заказов и поступлений, подтверждённые сроки, условия переноса.
+                Остатки, даты и объёмы заказов и поступлений, источник поступлений: из заказа или сверх заказа, остаток в пути, подтверждённые сроки, условия переноса.
               </dd>
               <dt>Прогноз</dt>
               <dd>
@@ -552,7 +499,7 @@ defmodule ExpimWeb.DashboardLive do
               </dd>
               <dt>Когда обновляется анализ</dt>
               <dd>
-                Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. Даже если после восстановления вы приняли столько же, ИИ-аналитик оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.
+                Автоматически до первого показа, при изменении продаж, запасов, поставок или прогноза и после каждой новой приёмки. После сбоя анализ можно повторить вручную. Даже если после восстановления вы приняли столько же, ИИ-аналитик оценит риск заново. Просмотр и повторная отправка той же приёмки не расходуют запросы.
               </dd>
             </dl>
             <p class="muted">
@@ -565,17 +512,74 @@ defmodule ExpimWeb.DashboardLive do
     """
   end
 
+  defp dialogs(%{dialog: :help} = assigns) do
+    ~H"""
+    <.help_dialog />
+    """
+  end
+
+  defp dialogs(%{dialog: :reset} = assigns) do
+    ~H"""
+    <.reset_dialog error={@reset_error} />
+    """
+  end
+
+  defp dialogs(%{dialog: :breakdown, live_action: action} = assigns)
+       when action in [:summary, :product] do
+    {products, scope} =
+      case action do
+        :summary ->
+          {assigns.snapshot.products, "Все товары"}
+
+        :product ->
+          product = Enum.find(assigns.snapshot.products, &(&1.id == assigns.product_id))
+          {[product], product.name}
+      end
+
+    assigns = assign(assigns, scoped: products, scope: scope)
+
+    ~H"""
+    <.breakdown_dialog products={@scoped} scope={@scope} period={@period} />
+    """
+  end
+
+  defp dialogs(%{dialog: dialog, live_action: :product} = assigns)
+       when dialog in [:calc, :receive] do
+    product = Enum.find(assigns.snapshot.products, &(&1.id == assigns.product_id))
+    assigns = assign(assigns, :product, product)
+
+    ~H"""
+    <.calc_dialog :if={@dialog == :calc} product={@product} early={@early} />
+    <.receive_dialog
+      :if={@dialog == :receive}
+      product={@product}
+      qty={@qty}
+      kind={@kind}
+      error={@qty_error}
+      operation_key={@operation_key}
+    />
+    """
+  end
+
+  defp dialogs(assigns) do
+    ~H""
+  end
+
   defp base_assigns do
     [
-      day: 27,
+      period: Sales.default_period(),
+      chart_mode: "money",
+      cursor: Sales.last_day(),
+      day: Sales.last_day(),
       product_id: nil,
+      dialog: nil,
       qty: "",
+      kind: "extra",
       qty_error: nil,
-      receipt_confirmation: nil,
-      receipt_confirmation_key: nil,
+      early: "0",
       operation_key: Ecto.UUID.generate(),
-      show_reset: false,
       reset_error: false,
+      checking_id: nil,
       return_to: "/summary",
       current_action: nil,
       current_path: "/summary"
@@ -584,74 +588,97 @@ defmodule ExpimWeb.DashboardLive do
 
   defp load_state(socket) do
     snapshot = Inventory.snapshot()
-    socket = assign(socket, :snapshot, snapshot)
-    confirmation_key = socket.assigns[:receipt_confirmation_key]
 
-    if is_binary(confirmation_key) and
-         not Enum.any?(snapshot.receipts, &(&1.operation_key == confirmation_key)) do
-      assign(socket, receipt_confirmation: nil, receipt_confirmation_key: nil)
+    assign(socket,
+      snapshot: snapshot,
+      analyst: analyst_state(snapshot, socket.assigns.checking_id)
+    )
+  end
+
+  defp analyst_state(snapshot, checking_id) do
+    current = snapshot.current_analysis
+    phase = phase(snapshot.status, current, checking_id)
+
+    receipt_product =
+      if current && current.kind == "receipt" do
+        DemoData.product(current.product_id).name
+      end
+
+    %{
+      phase: phase,
+      headline: headline(phase, snapshot.status, current),
+      detail:
+        if(receipt_product,
+          do: "Анализ идёт после приёмки «#{receipt_product}».",
+          else: "Готовим рекомендации."
+        ),
+      short: short_label(phase),
+      pill: pill(phase),
+      receipt_product: receipt_product,
+      retry_id: if(Inventory.retryable?(current), do: current.id),
+      completed_at: current && current.completed_at
+    }
+  end
+
+  defp phase(status, current, checking_id) when status in [:preparing, :updating] do
+    if current && current.id == checking_id, do: :checking, else: :waiting
+  end
+
+  defp phase(status, _current, _checking_id), do: status
+
+  defp headline(:waiting, status, nil), do: Inventory.status_message(status)
+  defp headline(:waiting, _status, _current), do: "ИИ-аналитик сопоставляет запас со спросом"
+  defp headline(:checking, _status, _current), do: "Проверяем ответ по данным"
+  defp headline(:ready, _status, _current), do: "Выводы готовы"
+  defp headline(_phase, status, _current), do: Inventory.status_message(status)
+
+  defp short_label(:waiting), do: "идёт анализ"
+  defp short_label(:checking), do: "проверка ответа"
+  defp short_label(:ready), do: "выводы готовы"
+  defp short_label(:unavailable), do: "нет ответа"
+  defp short_label(:invalid), do: "ответ отклонён"
+  defp short_label(:unconfigured), do: "не настроен"
+
+  defp pill(:waiting), do: "Идёт анализ"
+  defp pill(:checking), do: "Проверка ответа"
+  defp pill(:ready), do: "Готово"
+  defp pill(:unavailable), do: "Нет ответа"
+  defp pill(:invalid), do: "Ответ отклонён"
+  defp pill(:unconfigured), do: "Не настроен"
+
+  defp advice(snapshot, product_id, field) do
+    case Inventory.result_for(snapshot, product_id) do
+      %{^field => text} -> text
+      _ -> nil
+    end
+  end
+
+  defp last_accepted(%{latest_receipt: nil, products: [first | _]}), do: first.id
+  defp last_accepted(%{latest_receipt: receipt}), do: receipt.product_id
+
+  defp product_names(snapshot), do: Map.new(snapshot.products, &{&1.id, &1.name})
+
+  defp default_day(product, period), do: product |> Sales.rows(period) |> Sales.default_day()
+
+  defp day_from_date(date, period) when is_binary(date) do
+    with {:ok, date} <- Date.from_iso8601(date),
+         day = Date.diff(date, @demo_date),
+         true <- day >= Sales.first_day(period) and day <= Sales.last_day() do
+      day
     else
-      socket
+      _ -> nil
     end
   end
 
-  defp parse_quantity(value) when is_binary(value) do
-    trimmed = String.trim(value)
+  defp day_from_date(_date, _period), do: nil
 
-    if Regex.match?(~r/^\d+$/u, trimmed) do
-      quantity = String.to_integer(trimmed)
-      if quantity > 0, do: {:ok, quantity}, else: :error
-    else
-      :error
+  defp parse_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} -> number
+      _ -> nil
     end
   end
 
-  defp parse_quantity(_), do: :error
-
-  defp product_name(product_id) do
-    case DemoData.product(product_id) do
-      nil -> product_id
-      product -> product.name
-    end
-  end
-
-  defp card_comment(snapshot, product) do
-    case snapshot.status do
-      :ready ->
-        case Inventory.result_for(snapshot, product.id) do
-          %{"summary_comment" => comment} when is_binary(comment) and comment != "" -> comment
-          _ -> Inventory.status_message(:invalid)
-        end
-
-      :preparing ->
-        "Готовим рекомендации."
-
-      :updating ->
-        "Обновляем рекомендацию."
-
-      status ->
-        Inventory.status_message(status)
-    end
-  end
-
-  defp decision_message(snapshot, product) do
-    case snapshot.status do
-      :preparing ->
-        "Готовим рекомендации."
-
-      :updating ->
-        latest = snapshot.latest_receipt
-        current = snapshot.current_analysis
-
-        if latest != nil and latest.product_id == product.id and current != nil and
-             current.kind == "receipt" do
-          "ИИ-аналитик заново оценивает риск до поставки. На складе #{Format.int(product.stock)} шт."
-        else
-          "Обновляем рекомендации."
-        end
-
-      status ->
-        Inventory.status_message(status)
-    end
-  end
+  defp parse_integer(value) when is_integer(value), do: value
+  defp parse_integer(_value), do: nil
 end

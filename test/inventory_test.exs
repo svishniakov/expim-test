@@ -43,14 +43,13 @@ defmodule Expim.InventoryTest do
     assert analysis.status == "ready"
 
     snapshot = Inventory.snapshot()
-    assert snapshot.stocks == %{"white_musk" => 720, "black_vanilla" => 420, "bergamot" => 360}
-    assert snapshot.totals.stock == 1500
-    assert snapshot.totals.sold_current == 2180
+    assert snapshot.stocks == %{"white_musk" => 720, "black_vanilla" => 325, "bergamot" => 360}
+    assert snapshot.totals.stock == 1405
     assert snapshot.totals.at_risk_count == 0
     assert length(snapshot.receipts) == 1
     assert snapshot.receipts |> hd() |> Map.get(:product_id) == "white_musk"
     assert snapshot.products |> Enum.find(&(&1.id == "white_musk")) |> Map.get(:at_risk) == false
-    assert snapshot.products |> Enum.find(&(&1.id == "black_vanilla")) |> Map.get(:stock) == 420
+    assert snapshot.products |> Enum.find(&(&1.id == "black_vanilla")) |> Map.get(:stock) == 325
 
     result = Inventory.result_for(snapshot, "white_musk")
     assert result["verdict"] == "Риска дефицита нет"
@@ -71,7 +70,7 @@ defmodule Expim.InventoryTest do
     assert white.selected.deficit == 410
     assert white.selected.risk == 143_500
     assert white.selected.first_shortage == "27.12"
-    assert snapshot.totals.stock == 1000
+    assert snapshot.totals.stock == 905
     assert snapshot.totals.at_risk_count == 1
     result = Inventory.result_for(snapshot, "white_musk")
     assert result["verdict"] == "Есть риск дефицита"
@@ -149,7 +148,7 @@ defmodule Expim.InventoryTest do
     assert Repo.aggregate(Analysis, :count) == 1
 
     snapshot = Inventory.snapshot()
-    assert snapshot.totals.stock == 900
+    assert snapshot.totals.stock == 805
     assert snapshot.totals.at_risk_count == 1
     assert snapshot.receipts == []
     assert snapshot.status == :ready
@@ -163,11 +162,11 @@ defmodule Expim.InventoryTest do
 
     assert {:error, :storage} = Inventory.restore_demo()
     assert Repo.aggregate(Receipt, :count) == 1
-    assert Inventory.snapshot().totals.stock == 1500
+    assert Inventory.snapshot().totals.stock == 1405
 
     Application.put_env(:expim, :fault_mode, nil)
     assert {:ok, %{created: false}} = Inventory.restore_demo()
-    assert Inventory.snapshot().totals.stock == 900
+    assert Inventory.snapshot().totals.stock == 805
   end
 
   test "restore with changed demo facts uses no old advice and sends one new request" do
@@ -316,18 +315,18 @@ defmodule Expim.InventoryTest do
     assert original_fp != modified_fp
     assert Inventory.demo_fingerprint(DemoData.products()) == original_fp
 
-    original_payload = Inventory.build_payload(Inventory.base_stocks(products), products)
-    modified_payload = Inventory.build_payload(Inventory.base_stocks(modified), modified)
+    original_payload = Inventory.build_payload(Inventory.base_stocks(products), %{}, products)
+    modified_payload = Inventory.build_payload(Inventory.base_stocks(modified), %{}, modified)
 
     original_vanilla = Enum.find(original_payload["products"], &(&1["id"] == "black_vanilla"))
     modified_vanilla = Enum.find(modified_payload["products"], &(&1["id"] == "black_vanilla"))
 
-    assert original_vanilla["sales"]["current_period"]["total"] == 640
-    assert original_vanilla["sales"]["promo"]["total_units"] == 100
-    assert modified_vanilla["sales"]["current_period"]["total"] == 650
-    assert modified_vanilla["sales"]["promo"]["total_units"] == 110
-    assert modified_vanilla["sales"]["promo"]["ozon"] == 70
-    assert modified_vanilla["stock"] == 410
+    assert original_vanilla["sales"]["current_period"]["total"] == 735
+    assert List.last(original_vanilla["sales"]["promos"])["total_units"] == 100
+    assert modified_vanilla["sales"]["current_period"]["total"] == 745
+    assert List.last(modified_vanilla["sales"]["promos"])["total_units"] == 110
+    assert List.last(modified_vanilla["sales"]["promos"])["ozon"] == 70
+    assert modified_vanilla["stock"] == 315
   end
 
   test "startup with changed demo facts sends one new request and reuses analysis when unchanged" do
@@ -354,7 +353,7 @@ defmodule Expim.InventoryTest do
     snapshot = Inventory.snapshot()
     assert snapshot.current_analysis.id == fresh.id
     assert snapshot.last_ready_analysis.id == fresh.id
-    assert snapshot.stocks["black_vanilla"] == 410
+    assert snapshot.stocks["black_vanilla"] == 315
     assert Inventory.result_for(snapshot, "black_vanilla")["verdict"] == "Риска дефицита нет"
 
     FakeApi.reset()
@@ -388,7 +387,7 @@ defmodule Expim.InventoryTest do
     snapshot = Inventory.snapshot()
     assert snapshot.current_analysis.id == fresh.id
     assert snapshot.last_ready_analysis.id == fresh.id
-    assert snapshot.stocks["black_vanilla"] == 410
+    assert snapshot.stocks["black_vanilla"] == 315
 
     FakeApi.reset()
     assert {:ok, %{created: false, analysis: same}} = Inventory.restore_demo()
@@ -396,11 +395,14 @@ defmodule Expim.InventoryTest do
     assert FakeApi.count() == 0
   end
 
-  defp modify_vanilla_promo(products, promo_sales) do
-    Enum.map(products, fn product ->
-      if product.id == "black_vanilla",
-        do: Map.put(product, :promo_sales, promo_sales),
-        else: product
+  defp modify_vanilla_promo(products, sales) do
+    Enum.map(products, fn
+      %{id: "black_vanilla"} = product ->
+        {earlier, [last]} = Enum.split(product.promos, -1)
+        %{product | promos: earlier ++ [%{last | sales: sales}]}
+
+      product ->
+        product
     end)
   end
 end

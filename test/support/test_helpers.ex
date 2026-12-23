@@ -60,6 +60,6 @@ defmodule Expim.TestHelpers do
   end
 
   def baseline_stocks do
-    %{"white_musk" => 120, "black_vanilla" => 420, "bergamot" => 360}
+    %{"white_musk" => 120, "black_vanilla" => 325, "bergamot" => 360}
   end
 end

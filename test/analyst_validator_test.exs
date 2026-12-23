@@ -606,3 +606,103 @@ defmodule Expim.AnalystValidatorTest do
     assert {:error, :bad_fact} = Validator.validate(wrong_320, payload_320)
   end
 end
+
+defmodule Expim.AnalystValidatorOrderTest do
+  use ExUnit.Case, async: true
+
+  alias Expim.{Analyst, Inventory}
+  alias Expim.Analyst.Validator
+  alias Expim.Test.FakeApi
+
+  defp response_for(white_stock, from_order) do
+    stocks = %{"white_musk" => white_stock, "black_vanilla" => 325, "bergamot" => 360}
+    payload = Inventory.build_payload(stocks, from_order)
+    {payload, FakeApi.correct_response(Analyst.request_body(payload))}
+  end
+
+  defp put_white(response, field, text) do
+    products =
+      Enum.map(response["products"], fn
+        %{"id" => "white_musk"} = product -> Map.put(product, field, text)
+        product -> product
+      end)
+
+    %{response | "products" => products}
+  end
+
+  test "prices, costs, promotions and order quantities are accepted facts" do
+    {payload, response} = response_for(220, %{"white_musk" => 100})
+
+    text =
+      "Цена 1 490 ₽, закупка 900 ₽, комиссии и доставка 240 ₽. " <>
+        "Заказ 600 шт., принято из него 100 шт., в пути 500 шт."
+
+    assert {:ok, _} = Validator.validate(put_white(response, "basis", text), payload)
+
+    vanilla_promo = "Акции: 01.12 по 1 090 ₽ продали 45 шт., 22.12 по 1 050 ₽ продали 100 шт."
+
+    vanilla =
+      update_in(response["products"], fn products ->
+        Enum.map(products, fn
+          %{"id" => "black_vanilla"} = product -> Map.put(product, "changes", vanilla_promo)
+          product -> product
+        end)
+      end)
+
+    assert {:ok, _} = Validator.validate(vanilla, payload)
+
+    for foreign <- ["Цена 1 380 ₽.", "Акция 05.12.", "В пути 470 шт."] do
+      assert {:error, :bad_fact} =
+               Validator.validate(put_white(response, "basis", foreign), payload),
+             "expected rejection for #{foreign}"
+    end
+  end
+
+  test "stock that lasts exactly is accepted without advice to speed up" do
+    {payload, response} = response_for(630, %{})
+    assert {:ok, result} = Validator.validate(response, payload)
+
+    white = result["white_musk"]
+    assert {white["deficit"], white["leftover"]} == {0, 0}
+    refute white["action"] =~ ~r/ускор|перенес/iu
+  end
+
+  test "advice about a fully received order is rejected, stock control is accepted" do
+    {payload, response} = response_for(720, %{"white_musk" => 600})
+    assert {:ok, _} = Validator.validate(response, payload)
+
+    for rejected <- [
+          "Ускорить поставку из заказа.",
+          "Перенесите поставку раньше.",
+          "Оставить заказ без изменений.",
+          "Сохраняйте партию без изменений.",
+          "Заказ оставить без изменений.",
+          "Не нужно ждать, ускорьте поставку."
+        ] do
+      assert {:error, %{code: :order_complete, product_id: "white_musk", field: :action}} =
+               Validator.validate_detailed(put_white(response, "action", rejected), payload),
+             "expected rejection for #{rejected}"
+    end
+
+    for accepted <- [
+          "Проверяйте запас по мере продаж.",
+          "Следить за продажами и проверять остаток.",
+          "Ускорять поставку не нужно.",
+          "Переносить поставку незачем, проверяйте запас.",
+          "Не переносите поставку, проверяйте запас."
+        ] do
+      assert {:ok, _} = Validator.validate(put_white(response, "action", accepted), payload),
+             "expected acceptance for #{accepted}"
+    end
+  end
+
+  test "order advice stays allowed while part of the order is in transit" do
+    {payload, response} = response_for(720, %{})
+
+    assert {:ok, _} =
+             Validator.validate(
+               put_white(response, "action", "Оставить заказ без изменений."),
+               payload
+             )
+  end
+end
