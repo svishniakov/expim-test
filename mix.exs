@@ -28,6 +28,7 @@ defmodule Expim.MixProject do
     [
       expim: [
         version: "0.1.0",
+        cookie: "expim_control_nodist",
         applications: [runtime_tools: :permanent],
         overlays: ["rel/overlays"]
       ]

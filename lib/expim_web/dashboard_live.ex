@@ -201,7 +201,7 @@ defmodule ExpimWeb.DashboardLive do
   end
 
   def handle_event("logout", _params, socket) do
-    ExpimWeb.Auth.close_session(socket.assigns.session_token)
+    ExpimWeb.Auth.revoke_session(socket.assigns.session_token)
     {:noreply, redirect(socket, to: "/logout")}
   end
 
@@ -251,7 +251,12 @@ defmodule ExpimWeb.DashboardLive do
 
     <%= if @show_reset do %>
       <div class="shade"></div>
-      <dialog id="reset-dialog" open aria-labelledby="question" aria-describedby="warning">
+      <dialog
+        id="reset-dialog"
+        phx-hook="ResetDialog"
+        aria-labelledby="question"
+        aria-describedby="warning"
+      >
         <div class="dialog-head">
           <h2 id="question">Восстановить демоданные?</h2>
         </div>

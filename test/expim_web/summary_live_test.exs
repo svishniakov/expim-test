@@ -143,7 +143,12 @@ defmodule ExpimWeb.SummaryLiveTest do
 
   test "receipt 600 updates summary, removes cards and shows one journal entry", %{conn: conn} do
     prepare_baseline!()
-    assert {:ok, _} = Inventory.create_receipt("white_musk", 600, "summary-600")
+    assert {:ok, %{receipt: receipt}} = Inventory.create_receipt("white_musk", 600, "summary-600")
+
+    receipt
+    |> Ecto.Changeset.change(inserted_at: ~U[2026-12-23 21:30:00.000000Z])
+    |> Repo.update!()
+
     FakeApi.reset()
 
     {:ok, _view, html} = live(authed_conn(conn), "/summary")
@@ -156,7 +161,9 @@ defmodule ExpimWeb.SummaryLiveTest do
     assert html =~ "Дата и время"
     assert html =~ "Белый мускус"
     assert html =~ "+600 шт."
-    assert html =~ "23.12.2026,"
+    assert html =~ "На начало 23.12.2026"
+    assert html =~ "24.12.2026, 00:30"
+    refute html =~ "23.12.2026,"
     assert html =~ "Принято, шт."
   end
 
@@ -188,6 +195,7 @@ defmodule ExpimWeb.SummaryLiveTest do
     html = view |> element("#restore") |> render_click()
     assert html =~ "Восстановить демоданные?"
     assert html =~ "Остатки вернутся к исходным значениям. Журнал внеплановых приёмок очистится."
+    assert html =~ ~s(phx-hook="ResetDialog")
     html = view |> element("#cancel-reset") |> render_click()
     refute html =~ "id=\"reset-dialog\""
     assert html =~ "1 500 шт."

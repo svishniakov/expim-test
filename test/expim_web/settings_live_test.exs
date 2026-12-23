@@ -1,7 +1,7 @@
 defmodule ExpimWeb.SettingsLiveTest do
   use ExpimWeb.ConnCase
 
-  alias Expim.{Analysis, Analyst, Inventory, Repo}
+  alias Expim.{Analysis, Analyst, Clock, Inventory, Repo}
   alias Expim.Test.FakeApi
 
   defp prepare_baseline! do
@@ -165,5 +165,59 @@ defmodule ExpimWeb.SettingsLiveTest do
     {:ok, _product, product_html} = live(authed_conn(build_conn()), "/products/white_musk")
     assert product_html =~ "Вердикт ИИ-аналитика после приёмки"
     refute product_html =~ "DeepSeek"
+  end
+
+  test "late +100 response does not override actual +600 analysis in settings or product", %{
+    conn: _conn
+  } do
+    prepare_baseline!()
+    Application.put_env(:expim, :analyst_sync, false)
+    Application.put_env(:expim, :api_timeout_ms, 3_000)
+    on_exit(fn -> Application.put_env(:expim, :api_timeout_ms, 500) end)
+    FakeApi.set_mode(%{"mode" => "delay", "delay_ms" => 1500})
+
+    assert {:ok, %{analysis: old}} =
+             Inventory.create_receipt("white_musk", 100, "late-settings-100")
+
+    wait_until(fn -> FakeApi.count() >= 1 end)
+
+    FakeApi.set_mode(%{"mode" => "correct"})
+
+    assert {:ok, %{analysis: fresh}} =
+             Inventory.create_receipt("white_musk", 600, "late-settings-600")
+
+    wait_until(fn -> Repo.get(Analysis, fresh.id).status == "ready" end)
+    assert Repo.get(Analysis, old.id).status == "pending"
+
+    token = Ecto.UUID.generate()
+    {:ok, settings, _} = live(authed_conn(build_conn(), token), "/settings")
+    {:ok, product, _} = live(authed_conn(build_conn(), token), "/products/white_musk")
+
+    settings_html = wait_render(settings, "Актуален")
+    fresh_record = Repo.get!(Analysis, fresh.id)
+    expected_time = Clock.format_datetime(fresh_record.completed_at)
+    assert settings_html =~ "820 шт."
+    assert settings_html =~ "Подготовлен · #{expected_time} по Москве"
+    refute settings_html =~ "Устарел"
+    refute settings_html =~ "220 шт."
+
+    wait_until(fn -> Repo.get(Analysis, old.id).status == "ready" end, 4_000)
+    Process.sleep(100)
+
+    settings_html = wait_render(settings, "Актуален")
+    assert settings_html =~ "820 шт."
+    assert settings_html =~ "Подготовлен · #{expected_time} по Москве"
+    refute settings_html =~ "Устарел"
+    refute settings_html =~ "220 шт."
+
+    product_html = wait_render(product, "Вердикт ИИ-аналитика после приёмки")
+    assert product_html =~ "Риска дефицита нет"
+    assert product_html =~ "На складе 820 шт."
+    assert product_html =~ "останется 190 шт."
+    refute product_html =~ "410"
+
+    snapshot = Inventory.snapshot()
+    assert snapshot.current_analysis.id == fresh.id
+    assert snapshot.last_ready_analysis.id == fresh.id
   end
 end

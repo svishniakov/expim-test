@@ -5,7 +5,49 @@ defmodule Expim.Analyst.Validator do
   @no_risk_verdict "Риска дефицита нет"
 
   @date_regex ~r/(?<!\d)(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])(?:\.(?:19|20)\d{2})?(?!\d)/u
-  @number_regex ~r/(?<![\d.,])\d+(?:[ \x{00A0}\x{202F}]\d{3})*(?:[.,]\d+)?(?![\d.,])/u
+
+  @text_date_regex ~r/(?<!\d)(\d{1,2})(?:\s*-\s*(?:го|ое|е))?\s+(январ[яь]|феврал[яь]|март[а]?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|август[а]?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв\.?|фев\.?|мар\.?|апр\.?|июн\.?|июл\.?|авг\.?|сент\.?|сен\.?|окт\.?|ноя\.?|дек\.?)(?!\p{L})(?:\s+(?:19|20)\d{2}(?:\s*(?:года?|г\.?))?)?/iu
+
+  @number_regex ~r/(?<!\d)-?\d+(?:[ \x{00A0}\x{202F}]\d{3})*(?:[.,]\d+)?/u
+
+  @month_numbers %{
+    "января" => 1,
+    "январь" => 1,
+    "янв" => 1,
+    "февраля" => 2,
+    "февраль" => 2,
+    "фев" => 2,
+    "марта" => 3,
+    "март" => 3,
+    "мар" => 3,
+    "апреля" => 4,
+    "апрель" => 4,
+    "апр" => 4,
+    "мая" => 5,
+    "май" => 5,
+    "июня" => 6,
+    "июнь" => 6,
+    "июн" => 6,
+    "июля" => 7,
+    "июль" => 7,
+    "июл" => 7,
+    "августа" => 8,
+    "август" => 8,
+    "авг" => 8,
+    "сентября" => 9,
+    "сентябрь" => 9,
+    "сент" => 9,
+    "сен" => 9,
+    "октября" => 10,
+    "октябрь" => 10,
+    "окт" => 10,
+    "ноября" => 11,
+    "ноябрь" => 11,
+    "ноя" => 11,
+    "декабря" => 12,
+    "декабрь" => 12,
+    "дек" => 12
+  }
 
   def validate(response, payload) when is_map(response) and is_map(payload) do
     expected_payload_products = Map.get(payload, "products", [])
@@ -209,8 +251,22 @@ defmodule Expim.Analyst.Validator do
     purchases = payload_product["purchases"]
     previous = stats["previous_period"]
     current = stats["current_period"]
-    typical = current["typical_day"]
+    previous_typical = previous["typical_day"]
+    current_typical = current["typical_day"]
     promo = stats["promo"]
+
+    weekly_dynamics = stats["weekly_dynamics"] || []
+
+    weekly_numbers =
+      Enum.flat_map(weekly_dynamics, fn week ->
+        [
+          week["week"],
+          week["total"],
+          week["avg_daily"],
+          week["ozon"],
+          week["wildberries"]
+        ]
+      end)
 
     sales_values =
       [
@@ -218,21 +274,21 @@ defmodule Expim.Analyst.Validator do
         previous["ozon"],
         previous["wildberries"],
         previous["avg_daily"],
+        previous_typical["ozon"],
+        previous_typical["wildberries"],
+        previous_typical["total"],
         current["total"],
         current["ozon"],
         current["wildberries"],
         current["avg_daily"],
-        typical["ozon"],
-        typical["wildberries"],
-        typical["total"],
-        stats["weekly_totals"] || [],
+        current_typical["ozon"],
+        current_typical["wildberries"],
+        current_typical["total"],
+        weekly_numbers,
         promo && promo["total_units"],
         promo && promo["ozon"],
         promo && promo["wildberries"],
-        28,
-        15,
-        9,
-        6
+        28
       ]
       |> List.flatten()
       |> reject_nil()
@@ -258,7 +314,10 @@ defmodule Expim.Analyst.Validator do
            purchases["received"],
            purchases["sold"],
            purchases["order_in_transit"],
-           payload_product["margin_per_unit"]
+           payload_product["margin_per_unit"],
+           15,
+           9,
+           6
          ])
       |> Enum.map(&number_key/1)
 
@@ -276,7 +335,9 @@ defmodule Expim.Analyst.Validator do
           "18.11",
           "15.12",
           "07.01"
-        ] ++ past_dates
+        ] ++
+          Enum.flat_map(weekly_dynamics, fn week -> [week["from"], week["to"]] end) ++
+          past_dates
       )
 
     chosen_numbers =
@@ -335,17 +396,35 @@ defmodule Expim.Analyst.Validator do
   defp reject_nil(list), do: Enum.reject(list, &is_nil/1)
 
   defp tokenize(text) when is_binary(text) do
-    dates = extract_dates(text)
-    cleaned = Regex.replace(@date_regex, text, " ")
-    {extract_numbers(cleaned), dates}
+    numeric_dates = extract_numeric_dates(text)
+    text_dates = extract_text_dates(text)
+
+    cleaned =
+      text
+      |> then(&Regex.replace(@date_regex, &1, " "))
+      |> then(&Regex.replace(@text_date_regex, &1, " "))
+
+    {extract_numbers(cleaned), numeric_dates ++ text_dates}
   end
 
   defp tokenize(_), do: {[], []}
 
-  defp extract_dates(text) do
+  defp extract_numeric_dates(text) do
     @date_regex
     |> Regex.scan(text, capture: :all_but_first)
     |> Enum.map(fn [day, month] -> day <> "." <> month end)
+  end
+
+  defp extract_text_dates(text) do
+    @text_date_regex
+    |> Regex.scan(text, capture: :all_but_first)
+    |> Enum.map(fn [day, month] ->
+      month_number =
+        Map.fetch!(@month_numbers, month |> String.downcase() |> String.trim_trailing("."))
+
+      String.pad_leading(day, 2, "0") <>
+        "." <> String.pad_leading(to_string(month_number), 2, "0")
+    end)
   end
 
   defp extract_numbers(text) do

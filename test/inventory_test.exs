@@ -1,7 +1,7 @@
 defmodule Expim.InventoryTest do
   use Expim.DataCase
 
-  alias Expim.{Analysis, Analyst, Clock, Inventory, Receipt, Repo}
+  alias Expim.{Analysis, Analyst, Clock, DemoData, Inventory, Receipt, Repo}
   alias Expim.Test.FakeApi
 
   defp sync! do
@@ -305,5 +305,102 @@ defmodule Expim.InventoryTest do
     assert Repo.get(Analysis, pending.id).status == "interrupted"
     assert FakeApi.count() == 1
     assert Inventory.result_for(Inventory.snapshot(), "white_musk")["leftover"] == 90
+  end
+
+  test "demo fingerprint covers promo day sales and payload reflects them" do
+    products = DemoData.products()
+    original_fp = Inventory.demo_fingerprint(products)
+    modified = modify_vanilla_promo(products, {70, 40})
+    modified_fp = Inventory.demo_fingerprint(modified)
+
+    assert original_fp != modified_fp
+    assert Inventory.demo_fingerprint(DemoData.products()) == original_fp
+
+    original_payload = Inventory.build_payload(Inventory.base_stocks(products), products)
+    modified_payload = Inventory.build_payload(Inventory.base_stocks(modified), modified)
+
+    original_vanilla = Enum.find(original_payload["products"], &(&1["id"] == "black_vanilla"))
+    modified_vanilla = Enum.find(modified_payload["products"], &(&1["id"] == "black_vanilla"))
+
+    assert original_vanilla["sales"]["current_period"]["total"] == 640
+    assert original_vanilla["sales"]["promo"]["total_units"] == 100
+    assert modified_vanilla["sales"]["current_period"]["total"] == 650
+    assert modified_vanilla["sales"]["promo"]["total_units"] == 110
+    assert modified_vanilla["sales"]["promo"]["ozon"] == 70
+    assert modified_vanilla["stock"] == 410
+  end
+
+  test "startup with changed demo facts sends one new request and reuses analysis when unchanged" do
+    sync!()
+    assert {:ok, %{analysis: old}} = Analyst.bootstrap()
+    assert FakeApi.count() == 1
+
+    Application.put_env(
+      :expim,
+      :demo_products_override,
+      modify_vanilla_promo(DemoData.products(), {70, 40})
+    )
+
+    on_exit(fn -> Application.delete_env(:expim, :demo_products_override) end)
+
+    FakeApi.reset()
+    assert {:ok, %{created: true, analysis: fresh}} = Analyst.bootstrap()
+    assert fresh.status == "ready"
+    assert fresh.state_key == Inventory.state_key_for([])
+    assert fresh.state_key != old.state_key
+    assert fresh.id != old.id
+    assert FakeApi.count() == 1
+
+    snapshot = Inventory.snapshot()
+    assert snapshot.current_analysis.id == fresh.id
+    assert snapshot.last_ready_analysis.id == fresh.id
+    assert snapshot.stocks["black_vanilla"] == 410
+    assert Inventory.result_for(snapshot, "black_vanilla")["verdict"] == "Риска дефицита нет"
+
+    FakeApi.reset()
+    assert {:ok, %{created: false, analysis: same}} = Analyst.bootstrap()
+    assert same.id == fresh.id
+    assert FakeApi.count() == 0
+
+    assert {:ok, %{created: false, analysis: restored}} = Inventory.restore_demo()
+    assert restored.id == fresh.id
+    assert FakeApi.count() == 0
+  end
+
+  test "restore with changed demo facts sends one new request and reuses unchanged baseline" do
+    sync!()
+    assert {:ok, %{analysis: old}} = Analyst.bootstrap()
+    FakeApi.reset()
+
+    Application.put_env(
+      :expim,
+      :demo_products_override,
+      modify_vanilla_promo(DemoData.products(), {70, 40})
+    )
+
+    on_exit(fn -> Application.delete_env(:expim, :demo_products_override) end)
+
+    assert {:ok, %{created: true, analysis: fresh}} = Inventory.restore_demo()
+    assert fresh.status == "ready"
+    assert fresh.id != old.id
+    assert fresh.state_key == Inventory.state_key_for([])
+    assert FakeApi.count() == 1
+    snapshot = Inventory.snapshot()
+    assert snapshot.current_analysis.id == fresh.id
+    assert snapshot.last_ready_analysis.id == fresh.id
+    assert snapshot.stocks["black_vanilla"] == 410
+
+    FakeApi.reset()
+    assert {:ok, %{created: false, analysis: same}} = Inventory.restore_demo()
+    assert same.id == fresh.id
+    assert FakeApi.count() == 0
+  end
+
+  defp modify_vanilla_promo(products, promo_sales) do
+    Enum.map(products, fn product ->
+      if product.id == "black_vanilla",
+        do: Map.put(product, :promo_sales, promo_sales),
+        else: product
+    end)
   end
 end

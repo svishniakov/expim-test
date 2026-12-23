@@ -20,7 +20,7 @@ defmodule Expim.Analyst do
       "response_format" => %{"type" => "json_object"},
       "stream" => false,
       "reasoning_effort" => "low",
-      "max_tokens" => 2000
+      "max_tokens" => 4096
     }
   end
 

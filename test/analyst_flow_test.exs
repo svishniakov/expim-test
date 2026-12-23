@@ -26,19 +26,58 @@ defmodule Expim.AnalystFlowTest do
       assert body["stream"] == false
       assert body["response_format"] == %{"type" => "json_object"}
       assert body["reasoning_effort"] == "low"
-      assert is_integer(body["max_tokens"]) and body["max_tokens"] > 0
+      assert body["max_tokens"] == 4096
 
       [system, user] = body["messages"]
       assert system["role"] == "system"
       assert system["content"] == Analyst.system_prompt()
       assert user["role"] == "user"
       assert user["content"] =~ "ДАННЫЕ_JSON:"
+      assert user["content"] =~ "basis и changes"
+      assert user["content"] =~ "summary_comment и action"
+      assert user["content"] =~ "только числа истории продаж"
+      assert user["content"] =~ "только дата первой нехватки"
 
       data = FakeApi.extract_data(body)
       assert length(data["products"]) == 3
       assert Enum.map(data["products"], & &1["id"]) == ["white_musk", "black_vanilla", "bergamot"]
       refute Map.has_key?(data, "journal")
       refute Map.has_key?(data, "receipts")
+
+      white = Enum.find(data["products"], &(&1["id"] == "white_musk"))
+      vanilla = Enum.find(data["products"], &(&1["id"] == "black_vanilla"))
+      bergamot = Enum.find(data["products"], &(&1["id"] == "bergamot"))
+
+      assert white["sales"]["previous_period"]["typical_day"] == %{
+               "ozon" => 22,
+               "wildberries" => 10,
+               "total" => 32
+             }
+
+      assert white["sales"]["current_period"]["typical_day"] == %{
+               "ozon" => 28,
+               "wildberries" => 12,
+               "total" => 40
+             }
+
+      refute Map.has_key?(white["sales"], "weekly_totals")
+      assert Enum.map(white["sales"]["weekly_dynamics"], & &1["total"]) == [259, 273, 287, 301]
+      assert Enum.map(white["sales"]["weekly_dynamics"], & &1["avg_daily"]) == [37, 39, 41, 43]
+      assert Enum.map(vanilla["sales"]["weekly_dynamics"], & &1["total"]) == [140, 140, 140, 220]
+      assert Enum.map(bergamot["sales"]["weekly_dynamics"], & &1["total"]) == [105, 105, 105, 105]
+
+      for product <- data["products"] do
+        weeks = product["sales"]["weekly_dynamics"]
+        assert length(weeks) == 4
+
+        for week <- weeks do
+          assert Enum.sort(Map.keys(week)) ==
+                   ["avg_daily", "from", "ozon", "to", "total", "week", "wildberries"]
+        end
+
+        assert Enum.sum(Enum.map(weeks, & &1["total"])) ==
+                 product["sales"]["current_period"]["total"]
+      end
 
       raw_body = Jason.encode!(body)
       refute raw_body =~ "test-api-key"

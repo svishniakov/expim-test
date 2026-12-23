@@ -104,6 +104,31 @@ defmodule Expim.Forecast do
     wb_median = median(current_wb_values)
     total_median = median(current_total_values)
 
+    previous_ozon_median = median(List.duplicate(previous_ozon_daily, 28))
+    previous_wb_median = median(List.duplicate(previous_wb_daily, 28))
+    previous_total_median = median(List.duplicate(previous_total_daily, 28))
+
+    weekly_dynamics =
+      daily
+      |> Enum.chunk_every(7)
+      |> Enum.with_index()
+      |> Enum.map(fn {week_days, index} ->
+        week_ozon = week_days |> Enum.map(&elem(&1, 0)) |> Enum.sum()
+        week_wb = week_days |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+        week_total = week_ozon + week_wb
+        start_offset = 28 + index * 7
+
+        %{
+          week: index + 1,
+          from: Format.short_date(Format.date_from_offset(start_offset)),
+          to: Format.short_date(Format.date_from_offset(start_offset + 6)),
+          total: week_total,
+          avg_daily: week_total / 7,
+          ozon: week_ozon,
+          wildberries: week_wb
+        }
+      end)
+
     rows = [
       %{
         name: "Ozon",
@@ -153,6 +178,10 @@ defmodule Expim.Forecast do
       typical_ozon: ozon_median,
       typical_wb: wb_median,
       typical_total: total_median,
+      previous_typical_ozon: previous_ozon_median,
+      previous_typical_wb: previous_wb_median,
+      previous_typical_total: previous_total_median,
+      weekly_dynamics: weekly_dynamics,
       rows: rows
     }
   end

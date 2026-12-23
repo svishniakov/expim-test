@@ -10,6 +10,7 @@ defmodule Expim.Application do
       Expim.Repo,
       Expim.Migrator,
       {Phoenix.PubSub, name: Expim.PubSub},
+      {ExpimWeb.SessionRevocations, []},
       {Task.Supervisor, name: Expim.TaskSupervisor},
       ExpimWeb.Endpoint
     ]

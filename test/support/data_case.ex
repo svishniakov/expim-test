@@ -19,6 +19,7 @@ defmodule Expim.DataCase do
     Expim.Test.FakeApi.reset()
     Application.put_env(:expim, :api_key, "test-api-key")
     Application.put_env(:expim, :fault_mode, nil)
+    Application.delete_env(:expim, :demo_products_override)
     Application.put_env(:expim, :analyst_sync, false)
     _ = tags
     :ok

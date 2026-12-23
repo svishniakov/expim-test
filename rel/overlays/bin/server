@@ -2,4 +2,6 @@
 set -e
 cd -P -- "$(dirname -- "$0")"
 export PHX_SERVER="${PHX_SERVER:-true}"
+export RELEASE_DISTRIBUTION="${RELEASE_DISTRIBUTION:-none}"
+export RELEASE_COOKIE="${RELEASE_COOKIE:-expim_control_nodist}"
 exec ./expim start

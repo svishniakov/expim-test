@@ -13,8 +13,11 @@ defmodule Expim.Inventory do
     Phoenix.PubSub.broadcast(Expim.PubSub, @topic, {:inventory_changed})
   end
 
-  def demo_fingerprint do
-    :crypto.hash(:sha256, :erlang.term_to_binary(DemoData.products(), [:deterministic]))
+  def demo_fingerprint(products \\ DemoData.products()) do
+    stocks = base_stocks(products)
+    payload = build_payload(stocks, products)
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(payload, [:deterministic]))
     |> Base.encode16(case: :lower)
   end
 
@@ -31,8 +34,8 @@ defmodule Expim.Inventory do
     |> Base.encode16(case: :lower)
   end
 
-  def base_stocks do
-    Map.new(DemoData.products(), fn product -> {product.id, Forecast.base_stock(product)} end)
+  def base_stocks(products \\ DemoData.products()) do
+    Map.new(products, fn product -> {product.id, Forecast.base_stock(product)} end)
   end
 
   def stocks_for(receipts) do
@@ -41,9 +44,9 @@ defmodule Expim.Inventory do
     end)
   end
 
-  def build_payload(stocks) do
-    products =
-      Enum.map(DemoData.products(), fn product ->
+  def build_payload(stocks, products \\ DemoData.products()) do
+    payload_products =
+      Enum.map(products, fn product ->
         stock = Map.fetch!(stocks, product.id)
         stats = Forecast.stats(product)
         selected = Forecast.selected(product, stock)
@@ -62,9 +65,9 @@ defmodule Expim.Inventory do
               "wildberries" => stats.previous_wb,
               "avg_daily" => clean_number(stats.avg_previous),
               "typical_day" => %{
-                "ozon" => clean_number(stats.typical_ozon),
-                "wildberries" => clean_number(stats.typical_wb),
-                "total" => clean_number(stats.typical_total)
+                "ozon" => clean_number(stats.previous_typical_ozon),
+                "wildberries" => clean_number(stats.previous_typical_wb),
+                "total" => clean_number(stats.previous_typical_total)
               }
             },
             "current_period" => %{
@@ -81,7 +84,18 @@ defmodule Expim.Inventory do
                 "total" => clean_number(stats.typical_total)
               }
             },
-            "weekly_totals" => product.weeks,
+            "weekly_dynamics" =>
+              Enum.map(stats.weekly_dynamics, fn week ->
+                %{
+                  "week" => week.week,
+                  "from" => week.from,
+                  "to" => week.to,
+                  "total" => week.total,
+                  "avg_daily" => clean_number(week.avg_daily),
+                  "ozon" => week.ozon,
+                  "wildberries" => week.wildberries
+                }
+              end),
             "promo" => promo_payload(product),
             "season_comparison" => product.past_season,
             "season_available" => product.season_available
@@ -114,7 +128,7 @@ defmodule Expim.Inventory do
     %{
       "as_of" => "23.12.2026",
       "forecast_until" => "07.01.2027",
-      "products" => products
+      "products" => payload_products
     }
   end
 
@@ -351,7 +365,7 @@ defmodule Expim.Inventory do
       Repo.one(
         from a in Analysis,
           where: a.status == "ready",
-          order_by: [desc: a.completed_at, desc: a.requested_at, desc: a.id],
+          order_by: [desc: a.requested_at, desc: a.inserted_at, desc: a.id],
           limit: 1
       )
 
@@ -462,12 +476,14 @@ defmodule Expim.Inventory do
   defp promo_payload(%{sale_day: nil}), do: nil
 
   defp promo_payload(product) do
+    {ozon, wildberries} = product.promo_sales
+
     %{
       "date" => Format.short_date(Format.date_from_offset(28 + product.sale_day)),
       "description" => "Разовая акция",
-      "total_units" => 100,
-      "ozon" => 60,
-      "wildberries" => 40,
+      "total_units" => ozon + wildberries,
+      "ozon" => ozon,
+      "wildberries" => wildberries,
       "usual_daily" => %{
         "ozon" => elem(product.previous, 0),
         "wildberries" => elem(product.previous, 1)

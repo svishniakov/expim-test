@@ -44,7 +44,7 @@ defmodule ExpimWeb.LoginController do
     token = get_session(conn, "session_token")
 
     if is_binary(token) do
-      Auth.close_session(token)
+      Auth.revoke_session(token)
     end
 
     conn
