@@ -1,0 +1,13 @@
+.git
+_build
+deps
+docs
+storybook
+.foxmorrow
+priv/*.db
+priv/*.db-shm
+priv/*.db-wal
+tmp
+cover
+erl_crash.dump
+*.ez
