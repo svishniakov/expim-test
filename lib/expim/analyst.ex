@@ -84,17 +84,25 @@ defmodule Expim.Analyst do
   end
 
   def finish(analysis_id, status, error, result) do
-    now = Clock.now()
+    count =
+      case Repo.transaction(fn ->
+             now = Clock.now()
 
-    updates =
-      [status: status, completed_at: now, error: error]
-      |> maybe_put_result(result)
+             updates =
+               [status: status, completed_at: now, error: error]
+               |> maybe_put_result(result)
 
-    {count, _} =
-      Repo.update_all(
-        from(a in Analysis, where: a.id == ^analysis_id and a.status == "pending"),
-        set: updates
-      )
+             {count, _} =
+               Repo.update_all(
+                 from(a in Analysis, where: a.id == ^analysis_id and a.status == "pending"),
+                 set: updates
+               )
+
+             count
+           end) do
+        {:ok, count} -> count
+        _ -> 0
+      end
 
     if count > 0 do
       Expim.Inventory.broadcast_change()
